@@ -1400,3 +1400,16 @@
 {"date": "2026-12-16", "symbol": "TSLA", "expiry": "2027-01-22", "strike": 365.0, "atm_iv": 0.4998218963623047, "spread_pct": 4.7350620067643785, "oi": 372, "volume": 776.0, "spot": 363.56}
 {"date": "2026-12-16", "symbol": "SPY", "expiry": "2027-01-22", "strike": 696.0, "atm_iv": 0.2031634860229492, "spread_pct": 0.7688083470620568, "oi": 320, "volume": 40.0, "spot": 696.15}
 {"date": "2026-12-16", "symbol": "QQQ", "expiry": "2027-01-22", "strike": 639.0, "atm_iv": 0.27970080657958973, "spread_pct": 1.094331363536879, "oi": 22, "volume": 30.0, "spot": 638.94}
+{"date": "2026-12-17", "symbol": "COST", "expiry": "2027-01-22", "strike": 1020.0, "atm_iv": 0.22896584030151368, "spread_pct": 14.503816793893131, "oi": 1, "volume": 1.0, "spot": 1016.52}
+{"date": "2026-12-17", "symbol": "ORCL", "expiry": "2027-01-22", "strike": 121.0, "atm_iv": 0.5339402075195312, "spread_pct": 14.067278287461777, "oi": null, "volume": 8.0, "spot": 120.96}
+{"date": "2026-12-17", "symbol": "AAPL", "expiry": "2027-01-22", "strike": 330.0, "atm_iv": 0.2688061401367187, "spread_pct": 5.378973105134482, "oi": 120, "volume": 542.0, "spot": 328.67}
+{"date": "2026-12-17", "symbol": "MSFT", "expiry": "2027-01-22", "strike": 440.0, "atm_iv": 0.37235124725341795, "spread_pct": 4.9504950495049505, "oi": 374, "volume": 45.0, "spot": 439.88}
+{"date": "2026-12-17", "symbol": "NVDA", "expiry": "2027-01-22", "strike": 140.0, "atm_iv": 0.5550581604003908, "spread_pct": 1.1363636363636322, "oi": 4991, "volume": 3213.0, "spot": 137.95}
+{"date": "2026-12-17", "symbol": "AMZN", "expiry": "2027-01-22", "strike": 260.0, "atm_iv": 0.34839518798828123, "spread_pct": 3.1746031746031718, "oi": 154, "volume": 161.0, "spot": 259.48}
+{"date": "2026-12-17", "symbol": "META", "expiry": "2027-01-22", "strike": 705.0, "atm_iv": 0.4325160508728027, "spread_pct": 3.490627020038789, "oi": 17, "volume": 60.0, "spot": 706.03}
+{"date": "2026-12-17", "symbol": "GOOGL", "expiry": "2027-01-22", "strike": 280.0, "atm_iv": 0.37683728637695313, "spread_pct": 5.0290135396518405, "oi": 380, "volume": 133.0, "spot": 279.66}
+{"date": "2026-12-17", "symbol": "TSLA", "expiry": "2027-01-22", "strike": 375.0, "atm_iv": 0.47986359985351557, "spread_pct": 1.7977528089887576, "oi": 301, "volume": 1083.0, "spot": 374.6}
+{"date": "2026-12-17", "symbol": "SPY", "expiry": "2027-01-22", "strike": 717.0, "atm_iv": 0.1754843194580078, "spread_pct": 1.2738853503184782, "oi": 93, "volume": 213.0, "spot": 716.58}
+{"date": "2026-12-17", "symbol": "QQQ", "expiry": "2027-01-22", "strike": 664.0, "atm_iv": 0.2550733673095704, "spread_pct": 0.5563282336578462, "oi": 41, "volume": 16.0, "spot": 664.1}
+{"date": "2026-12-17", "symbol": "ADBE", "expiry": "2027-01-22", "strike": 200.0, "atm_iv": 0.4412897668457031, "spread_pct": 16.96428571428572, "oi": null, "volume": 13.0, "spot": 201.92}
+{"date": "2026-12-17", "symbol": "AVGO", "expiry": "2027-01-22", "strike": 385.0, "atm_iv": 0.4744315252685547, "spread_pct": 2.6548672566371585, "oi": 118, "volume": 63.0, "spot": 384.87}
