@@ -1491,3 +1491,12 @@
 {"date": "2026-12-28", "symbol": "TSLA", "expiry": "2027-01-29", "strike": 385.0, "atm_iv": 0.4617363397216797, "spread_pct": 3.7470725995316188, "oi": 274, "volume": 4185.0, "spot": 385.83}
 {"date": "2026-12-28", "symbol": "SPY", "expiry": "2027-01-29", "strike": 739.0, "atm_iv": 0.14630980651855469, "spread_pct": 1.1032308904649375, "oi": 977, "volume": 440.0, "spot": 738.58}
 {"date": "2026-12-28", "symbol": "QQQ", "expiry": "2027-01-29", "strike": 679.0, "atm_iv": 0.20034063827514648, "spread_pct": 1.560062402496089, "oi": 231, "volume": 59.0, "spot": 678.67}
+{"date": "2026-12-29", "symbol": "AAPL", "expiry": "2027-02-05", "strike": 345.0, "atm_iv": 0.2815318429565429, "spread_pct": 4.751619870410359, "oi": 62, "volume": 33.0, "spot": 343.4}
+{"date": "2026-12-29", "symbol": "MSFT", "expiry": "2027-02-05", "strike": 465.0, "atm_iv": 0.3981688601684571, "spread_pct": 6.185567010309285, "oi": 10, "volume": 6.0, "spot": 461.84}
+{"date": "2026-12-29", "symbol": "NVDA", "expiry": "2027-02-05", "strike": 140.0, "atm_iv": 0.49573258178710944, "spread_pct": 2.785515320334262, "oi": 151, "volume": 289.0, "spot": 140.11}
+{"date": "2026-12-29", "symbol": "AMZN", "expiry": "2027-02-05", "strike": 275.0, "atm_iv": 0.38849488464355464, "spread_pct": 11.857707509881422, "oi": 73, "volume": 153.0, "spot": 273.99}
+{"date": "2026-12-29", "symbol": "META", "expiry": "2027-02-05", "strike": 725.0, "atm_iv": 0.4571740074157716, "spread_pct": 9.296482412060293, "oi": 4, "volume": 10.0, "spot": 722.07}
+{"date": "2026-12-29", "symbol": "GOOGL", "expiry": "2027-02-05", "strike": 285.0, "atm_iv": 0.4552971951293946, "spread_pct": 11.692307692307685, "oi": 17, "volume": 52.0, "spot": 285.55}
+{"date": "2026-12-29", "symbol": "TSLA", "expiry": "2027-02-05", "strike": 385.0, "atm_iv": 0.4705253143310547, "spread_pct": 2.8415300546448026, "oi": 1, "volume": 58.0, "spot": 384.24}
+{"date": "2026-12-29", "symbol": "SPY", "expiry": "2027-02-05", "strike": 736.0, "atm_iv": 0.1509636906433106, "spread_pct": 1.1687865245788924, "oi": null, "volume": 173.0, "spot": 736.27}
+{"date": "2026-12-29", "symbol": "QQQ", "expiry": "2027-02-05", "strike": 675.0, "atm_iv": 0.2072528005981445, "spread_pct": 0.8879023307436189, "oi": 95, "volume": 33.0, "spot": 674.72}
