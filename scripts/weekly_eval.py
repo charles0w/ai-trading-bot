@@ -28,6 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 PRED = REPO / "data" / "predictions.jsonl"
 OUT_DIR = REPO / "evals"
 MODEL = "claude-sonnet-4-6"
+STALL_DAYS = 14     # quiet spells between earnings waves are normal; two weeks of nothing is a flag
 
 
 def load_predictions() -> list[dict]:
@@ -78,14 +79,20 @@ def scorecard(rows: list[dict]) -> dict:
     by_comp: dict[str, dict] = {}
     for r in graded:
         comp = (r.get("meta") or {}).get("component") or "legacy"
-        b = by_comp.setdefault(comp, {"graded": 0, "correct": 0, "rets": []})
+        b = by_comp.setdefault(comp, {"graded": 0, "correct": 0, "rets": [], "rose": 0, "priced": 0})
         b["graded"] += 1
         b["correct"] += int(bool(r.get("correct")))
         if isinstance(r.get("return_pct"), (int, float)):
             b["rets"].append(r["return_pct"])
+        if r.get("entry_ref") and r.get("exit_ref"):
+            b["priced"] += 1
+            b["rose"] += int(r["exit_ref"] > r["entry_ref"])
     by_component = {
         c: {"graded": b["graded"], "correct": b["correct"],
             "hit_rate": round(b["correct"] / b["graded"], 3),
+            # What "always up" would have scored on the same rows. A 53% hit rate
+            # means nothing until it beats this.
+            "always_up_hit_rate": round(b["rose"] / b["priced"], 3) if b["priced"] else None,
             "mean_return_pct": round(sum(b["rets"]) / len(b["rets"]), 2) if b["rets"] else None}
         for c, b in by_comp.items()
     }
@@ -104,6 +111,16 @@ def scorecard(rows: list[dict]) -> dict:
         "newest_entry": newest,
         "days_since_newest_entry": days_stale,
     }
+
+
+def stall_warning(card: dict) -> str:
+    """Computed, not narrated: the LLM that writes the verdict is itself a thing that dies."""
+    d = card.get("days_since_newest_entry")
+    if d is None or d <= STALL_DAYS:
+        return ""
+    return (f"> **PIPELINE STALLED: no new prediction for {d} days** (newest {card['newest_entry']}). "
+            "Every number below is frozen, not current. Check the latest daily-run log for "
+            "`LLM analyst down` or provider errors.\n\n")
 
 
 def narrative(card: dict) -> str:
@@ -142,9 +159,10 @@ def render(card: dict, verdict: str) -> str:
     ) or "| — | 0 | 0 | — |"
     comp_rows = "\n".join(
         f"| {c} | {b['graded']} | {b['hit_rate']:.0%} | "
+        f"{(f'{b['always_up_hit_rate']:.0%}' if b['always_up_hit_rate'] is not None else '—')} | "
         f"{(f'{b['mean_return_pct']:+.2f}%' if b['mean_return_pct'] is not None else '—')} |"
         for c, b in sorted(card["by_component"].items())
-    ) or "| — | 0 | — | — |"
+    ) or "| — | 0 | — | — | — |"
     hit = f"{card['hit_rate']:.1%}" if card["hit_rate"] is not None else "—"
     mean = f"{card['mean_return_pct']:+.2f}%" if card["mean_return_pct"] is not None else "—"
     return f"""# Weekly eval — {card['asof']}
@@ -154,7 +172,7 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 
 ## Verdict
 
-{verdict}
+{stall_warning(card)}{verdict}
 
 ## Scorecard
 
@@ -176,8 +194,8 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 
 ### By component (ml = signal alone, llm = analyst alone, combined = the gate; legacy = pre-pivot era)
 
-| Component | Graded | Hit rate | Mean return |
-|---|---|---|---|
+| Component | Graded | Hit rate | Always-up on same rows | Mean return |
+|---|---|---|---|---|
 {comp_rows}
 """
 

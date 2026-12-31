@@ -30,6 +30,7 @@ from trader_core.execution.sizing import size_position
 from .eval.predictions import Prediction, PredictionLog
 from .features import compute_features
 from .signal.intersection import combine
+from .signal.llm_analyst import Thesis
 
 
 @dataclass
@@ -111,12 +112,22 @@ def run_symbol(
         return Decision(symbol, "no_trade", "no_spot", features=fv)
 
     so = signal.score(fv)
-    th = analyst.analyze(fv)
+    # The two layers fail independently. When the Anthropic key died in Sept 2026
+    # this call raised before anything was logged, so the ML layer went dark too
+    # and the whole Oct-Nov earnings season was lost. A failed analyst is a flat
+    # thesis: it can never agree with the signal, so it can never open a trade.
+    llm_error = None
+    try:
+        th = analyst.analyze(fv)
+    except Exception as e:
+        llm_error = f"{type(e).__name__}: {str(e)[:160]}"
+        th = Thesis("flat", 0.0, "", meta={"error": llm_error})
     _log_component_theses(predlog, symbol, asof, fv, so, th, grade_horizon_days)
     intent = combine(so, th, fv)
     if intent is None:
-        return Decision(symbol, "no_trade", "signal_no_trade", features=fv,
-                        signal=so, thesis=th)
+        return Decision(symbol, "no_trade", "llm_unavailable" if llm_error else "signal_no_trade",
+                        features=fv, signal=so, thesis=th,
+                        extra={"llm_error": llm_error} if llm_error else {})
 
     # Combined system call — logged at INTENT time (not after sizing) so that
     # contract/risk/sizing rejections still produce gradeable predictions; the

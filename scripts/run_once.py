@@ -82,11 +82,14 @@ def main() -> None:
     predlog = PredictionLog("data/predictions.jsonl")
 
     print(f"{'SYMBOL':8} {'DECISION':10} REASON / DETAIL")
+    llm_errors = []
     for sym in symbols:
         try:
             d = run_symbol(sym, provider=provider, signal=signal, analyst=analyst,
                            broker=broker, store=store, predlog=predlog, execute=args.execute)
             detail = d.reason
+            if d.extra.get("llm_error"):
+                llm_errors.append(d.extra["llm_error"])
             if d.intent:
                 detail += f"  {d.intent.direction} conv={d.intent.conviction:.2f}"
                 if d.contract:
@@ -95,6 +98,12 @@ def main() -> None:
         except Exception as e:  # one bad symbol shouldn't kill the run
             print(f"{sym:8} {'error':10} {type(e).__name__}: {str(e)[:80]}")
             traceback.print_exc()  # full trace to stderr/log for pinpointing
+
+    if llm_errors:
+        # GitHub renders ::error:: on the run page. Exit stays 0 so the workflow
+        # still commits the ML predictions and chain snapshots.
+        print(f"::error title=LLM analyst down::{len(llm_errors)}/{len(symbols)} symbols had no "
+              f"analyst. ML calls were still logged, but no trade can fire. First error: {llm_errors[0]}")
 
 
 if __name__ == "__main__":
