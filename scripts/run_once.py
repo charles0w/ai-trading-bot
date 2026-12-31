@@ -104,6 +104,11 @@ def main() -> None:
         # still commits the ML predictions and chain snapshots.
         print(f"::error title=LLM analyst down::{len(llm_errors)}/{len(symbols)} symbols had no "
               f"analyst. ML calls were still logged, but no trade can fire. First error: {llm_errors[0]}")
+        # The workflow's last step turns the run red on this flag, after the data is saved.
+        # Without it an LLM-only outage would look healthy, because ML rows keep arriving.
+        if os.environ.get("GITHUB_ENV"):
+            with open(os.environ["GITHUB_ENV"], "a") as f:
+                f.write("LLM_DOWN=1\n")
 
 
 if __name__ == "__main__":

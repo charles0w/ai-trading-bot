@@ -132,3 +132,10 @@ jobs:
       # this went unnoticed before 2026-08-13.
       - name: Report to ceos-enterprise dashboard
         run: python scripts/report.py
+
+      # Runs even if the dashboard report above failed, so the two problems never hide each other.
+      - name: Fail if the LLM analyst was down
+        if: always() && env.LLM_DOWN == '1'
+        run: |
+          echo "::error::The LLM analyst failed on this run. ML calls and snapshots were saved. Check ANTHROPIC_API_KEY."
+          exit 1

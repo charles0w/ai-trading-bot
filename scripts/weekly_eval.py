@@ -28,7 +28,7 @@ REPO = Path(__file__).resolve().parent.parent
 PRED = REPO / "data" / "predictions.jsonl"
 OUT_DIR = REPO / "evals"
 MODEL = "claude-sonnet-4-6"
-STALL_DAYS = 14     # quiet spells between earnings waves are normal; two weeks of nothing is a flag
+STALL_DAYS = 25     # longest normal gap between earnings waves since 2023 was 23 days
 
 
 def load_predictions() -> list[dict]:
