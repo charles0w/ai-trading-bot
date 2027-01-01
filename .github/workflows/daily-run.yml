@@ -63,8 +63,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --quiet --upgrade pip
-          pip install --quiet alpaca-py anthropic finnhub-python yfinance \
+          pip install --quiet -c requirements.txt alpaca-py anthropic finnhub-python yfinance \
             pandas python-dotenv
 
       - name: Guard — secrets present

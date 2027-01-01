@@ -70,3 +70,18 @@ closes what should be closed, then opens new trades.
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
 - **"Not managed by the bot":** every pass lists what the account holds, shares included. Anything with this
   label is not in the bot's records. It never sells it, and leaves that stock alone until you close it by hand.
+
+## Updating packages
+
+`requirements.txt` holds the exact version of every package the workflows install. Nothing changes until
+that file changes, so update when you want to, not when a package author does. Once every few months is fine:
+
+```bash
+python3.12 -m venv /tmp/new && source /tmp/new/bin/activate
+pip install alpaca-py anthropic finnhub-python yfinance pandas python-dotenv pytest pyyaml   # the newest of each
+python -m pytest                                                                             # all must pass
+pip freeze -r requirements.txt > /tmp/new.txt && mv /tmp/new.txt requirements.txt
+```
+
+Then open a pull request. After merging, run the account check above once: the tests never talk to the real
+Alpaca or Yahoo. If Yahoo changes its site, `daily-run` can fail until `yfinance` is updated this way.
