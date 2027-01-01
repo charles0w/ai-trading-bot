@@ -91,6 +91,21 @@ jobs:
           # only ever evaluates 9 mega-caps and misses the strategy.
           python scripts/run_once.py --with-scan
 
+      # Finnhub overwrites its forecasts, so they cannot be looked up later. Its free plan is for personal use,
+      # so this only runs while the repo is private: Settings -> General -> Change visibility. A missed day costs
+      # little, because the next run writes down what changed. So a failure is only a warning.
+      - name: Write down analysts' forecasts
+        if: ${{ !cancelled() }}
+        timeout-minutes: 8
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .private)" != "true" ]; then
+            echo "Skipped: this repo is public, and Finnhub's forecasts may not be republished."
+            exit 0
+          fi
+          python scripts/save_estimates.py || echo "::warning title=forecasts::Could not save analysts' forecasts today. Nothing to do."
+
       # Even if a step above failed or ran out of time: keep what was collected.
       - name: Commit prediction log + chain snapshots back to main
         if: always()
@@ -98,6 +113,7 @@ jobs:
           git config user.name "atb-daily-bot"
           git config user.email "actions@users.noreply.github.com"
           git add -f data/predictions.jsonl data/chain_snapshots.jsonl 2>/dev/null || true
+          git add -f data/estimates.jsonl 2>/dev/null || true       # on its own: a missing file must not block the others
           if git diff --cached --quiet; then
             echo "No prediction/snapshot changes to commit."
           else
