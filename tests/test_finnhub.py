@@ -3,6 +3,8 @@ from __future__ import annotations
 import statistics
 from datetime import date
 
+import pytest
+
 from atb.data.finnhub_provider import FinnhubProvider
 from atb.data.provider import MarketDataProvider, PriceBar
 
@@ -112,3 +114,44 @@ def test_latest_price_falls_back_to_price_provider_when_quote_fails():
     p2 = FinnhubProvider(api_key="test", price_provider=FakePrice(),
                          fetch_json=empty_quote)
     assert p2.latest_price("NVDA") == 100.0
+
+
+# --- busy weeks: the call limit and the row limit ---
+
+def test_waits_for_the_call_limit_to_reset(monkeypatch):
+    """Finnhub answers 429 until the minute is over. Giving up sooner silently loses the stock for the day."""
+    import io
+    import time
+    import urllib.error
+    import urllib.request
+    clock = [0.0]
+    monkeypatch.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+
+    def urlopen(req, timeout):
+        if clock[0] < reset:
+            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+        return io.BytesIO(b'{"c": 5}')
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    reset = 60
+    assert FinnhubProvider(api_key="t")._http_fetch("/quote", {}) == {"c": 5}
+    reset = float("inf")                    # a real outage must end before the 30-minute job limit, for all stocks together
+    p, start = FinnhubProvider(api_key="t"), clock[0]
+    for _ in range(40):
+        with pytest.raises(urllib.error.HTTPError):
+            p._http_fetch("/quote", {})
+    assert clock[0] - start <= 600
+
+
+def test_calendar_asks_again_for_days_that_were_cut_off():
+    """Real shape of Nov 2026: newest first, at most N rows, no sign that the oldest days are missing."""
+    days = [f"2026-11-{d:02d}" for d in (2, 3, 4, 5, 6)]
+    rows = [{"date": d, "symbol": f"{s}{d[-1]}", "epsActual": 1.0} for d in reversed(days) for s in "ABC"]
+    calls = []
+
+    def fetch(path, params):
+        calls.append(params)
+        return {"earningsCalendar": [r for r in rows if params["from"] <= r["date"] <= params["to"]][:7]}
+    got = FinnhubProvider(api_key="t", fetch_json=fetch).earnings_calendar(date(2026, 11, 1), date(2026, 11, 6))
+    assert sorted(r["symbol"] for r in got) == sorted(r["symbol"] for r in rows)      # all of them, none twice
+    assert len(calls) <= 5
