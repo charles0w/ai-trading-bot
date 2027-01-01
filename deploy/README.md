@@ -67,6 +67,8 @@ closes what should be closed, then opens new trades.
 - **Pause new trades, keep managing open ones:** commit an empty `data/paused.flag`
   (`git add -f`).
 - **History:** `data/paper_trades.jsonl`; totals are in the weekly report.
+- **Is the model any good?** Almost every call is "up", so profit alone mostly shows the market.
+  The weekly report also gives each result minus the same bet on SPY. Above zero beats the market.
 - **Test it hard before changing `atb/paper.py`:** `python tests/season_sim.py 1000` plays 1,000 random seasons
   with outages, lost replies and splits against a fake broker, and compares the bot's records with the truth (half a minute).
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
