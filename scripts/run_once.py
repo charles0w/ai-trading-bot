@@ -57,6 +57,13 @@ def _load_analyst(mode: str):
     return LLMAnalyst(anthropic_completion())
 
 
+def _turn_red_later(flag: str) -> None:
+    """The workflow's last step turns the run red on this, after the day's data is saved."""
+    if os.environ.get("GITHUB_ENV"):
+        with open(os.environ["GITHUB_ENV"], "a") as f:
+            f.write(f"{flag}=1\n")
+
+
 DEFAULT_UNIVERSE = ["AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "SPY", "QQQ"]
 
 
@@ -79,12 +86,19 @@ def main() -> None:
     provider = FinnhubProvider(price_provider=YFinanceProvider())
 
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
+    lost = []           # a stock we could not score today. Its chance to trade may be gone, so never skip it quietly.
     if args.with_scan:
         from atb.universe import LIQUID
         today = market_day()
         cal = provider.earnings_calendar(today - timedelta(days=8), today)
+        if not cal:
+            lost.append("everyone who reported (the earnings calendar came back empty)")
         reporters = sorted({it["symbol"] for it in cal
                             if it.get("symbol") in LIQUID and it.get("epsActual") is not None})
+        late = sorted({it["symbol"] for it in cal if it.get("symbol") in LIQUID and it["symbol"] not in reporters
+                       and (it.get("date") or "9") <= (today - timedelta(days=3)).isoformat()})
+        if late:        # the trading window is 5 days, so these are about to be missed
+            print(f"::warning title=no result yet::Due to report 3 or more days ago, but Finnhub shows no earnings: {', '.join(late)}")
         added = [s for s in reporters if s not in symbols]
         if added:
             print(f"(scan: +{len(added)} recent reporters: {','.join(added)})")
@@ -102,6 +116,8 @@ def main() -> None:
             d = run_symbol(sym, provider=provider, signal=signal, analyst=analyst,
                            broker=broker, store=store, predlog=predlog, execute=args.execute)
             detail = d.reason
+            if d.reason == "no_spot":           # Yahoo or Finnhub sent no price
+                lost.append(sym)
             if d.extra.get("llm_error"):
                 llm_errors.append(d.extra["llm_error"])
             if d.intent:
@@ -112,17 +128,18 @@ def main() -> None:
         except Exception as e:  # one bad symbol shouldn't kill the run
             print(f"{sym:8} {'error':10} {type(e).__name__}: {str(e)[:80]}")
             traceback.print_exc()  # full trace to stderr/log for pinpointing
+            lost.append(sym)
 
     if llm_errors:
         # GitHub renders ::error:: on the run page. Exit stays 0 so the workflow
         # still commits the ML predictions and chain snapshots.
         print(f"::error title=LLM analyst down::{len(llm_errors)}/{len(symbols)} symbols had no "
               f"analyst. ML calls were still logged, but no trade can fire. First error: {llm_errors[0]}")
-        # The workflow's last step turns the run red on this flag, after the data is saved.
-        # Without it an LLM-only outage would look healthy, because ML rows keep arriving.
-        if os.environ.get("GITHUB_ENV"):
-            with open(os.environ["GITHUB_ENV"], "a") as f:
-                f.write("LLM_DOWN=1\n")
+        # Without this an LLM-only outage would look healthy, because ML rows keep arriving.
+        _turn_red_later("LLM_DOWN")
+    if lost:
+        print(f"::error title=stocks skipped::No data today for: {', '.join(lost)}. Everything else was saved.")
+        _turn_red_later("STOCKS_SKIPPED")
 
 
 if __name__ == "__main__":
