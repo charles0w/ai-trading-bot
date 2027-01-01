@@ -125,7 +125,9 @@ def run_symbol(
     _log_component_theses(predlog, symbol, asof, fv, so, th, grade_horizon_days)
     intent = combine(so, th, fv)
     if intent is None:
-        return Decision(symbol, "no_trade", "llm_unavailable" if llm_error else "signal_no_trade",
+        reason = ("llm_unavailable" if llm_error else
+                  "analyst_off" if th.meta.get("off") else "signal_no_trade")
+        return Decision(symbol, "no_trade", reason,
                         features=fv, signal=so, thesis=th,
                         extra={"llm_error": llm_error} if llm_error else {})
 

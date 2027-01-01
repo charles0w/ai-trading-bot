@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "scripts"))
 
 def _run(monkeypatch, tmp_path, extra):
     import run_once
+    monkeypatch.setenv("ATB_ANALYST", "anthropic")
     env = tmp_path / "gh_env"
     env.write_text("")
     monkeypatch.setenv("GITHUB_ENV", str(env))

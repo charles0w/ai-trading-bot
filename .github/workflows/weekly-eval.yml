@@ -25,6 +25,7 @@ jobs:
     timeout-minutes: 10
     env:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      ATB_ANALYST: ${{ vars.ATB_ANALYST || 'off' }}     # off = scorecard only, no AI summary
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4

@@ -37,3 +37,11 @@ def test_down_calls_do_not_inflate_the_baseline():
 
 def test_empty_ledger_renders():
     assert "STALLED" not in we.render(we.scorecard([]), "NO DATA")
+
+
+def test_no_ai_mode_never_contacts_anthropic(monkeypatch):
+    # The dead key is still in the repo's secrets, so "no key" cannot be what switches it off.
+    monkeypatch.delenv("ATB_ANALYST", raising=False)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "dead-key")
+    monkeypatch.setitem(sys.modules, "anthropic", None)      # any import attempt would fail
+    assert we.narrative({}).startswith("_(AI summary is off.")

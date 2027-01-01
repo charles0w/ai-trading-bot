@@ -35,8 +35,12 @@ rm ~/Library/LaunchAgents/com.charles.atb-daily.plist
 
 1. `grade.py` — grade predictions whose horizon elapsed; update the scorecard.
 2. `scan.py` — list liquid names that just reported (PEAD candidates).
-3. `run_once.py` — features → signal → Claude analyst → intersection → resolve →
+3. `run_once.py` — features → signal → AI analyst → intersection → resolve →
    risk → size → (paper) execute → log prediction, per symbol.
+
+The AI analyst is **off by default**: ML predictions are logged and graded, no AI key
+is needed, and no trades are placed, because a trade needs both layers to agree. Set
+`ATB_ANALYST=anthropic` (a repo Variable on GitHub, or in `.env`) to turn it on.
 
 Everything appends to `logs/daily.log`; orders/positions go to `data/atb.db`,
 predictions to `data/predictions.jsonl`.

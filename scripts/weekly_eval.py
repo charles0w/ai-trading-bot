@@ -124,6 +124,8 @@ def stall_warning(card: dict) -> str:
 
 
 def narrative(card: dict) -> str:
+    if (os.environ.get("ATB_ANALYST") or "off") == "off":
+        return "_(AI summary is off. Every number below is computed and needs no AI.)_"
     try:
         import anthropic
     except ImportError:

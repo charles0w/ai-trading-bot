@@ -2,7 +2,8 @@
 
     cd ~/Desktop/ai-trading-bot && source .venv/bin/activate
     pip install alpaca-py yfinance anthropic python-dotenv
-    # .env needs: ALPACA_API_KEY/SECRET, FINNHUB_API_KEY, ANTHROPIC_API_KEY
+    # .env needs: ALPACA_API_KEY/SECRET, FINNHUB_API_KEY
+    #   (ANTHROPIC_API_KEY only with --analyst anthropic)
     python scripts/run_once.py                       # dry run over default universe
     python scripts/run_once.py --symbols NVDA,SPY    # specific names
     python scripts/run_once.py --execute             # place paper orders (market hours)
@@ -31,7 +32,7 @@ from atb.data.yfinance_provider import YFinanceProvider
 from atb.eval.predictions import PredictionLog
 from atb.llm import anthropic_completion
 from atb.pipeline import run_symbol
-from atb.signal.llm_analyst import LLMAnalyst
+from atb.signal.llm_analyst import LLMAnalyst, NoAnalyst
 from atb.signal.logistic import LogisticSignal
 from atb.signal.pead_model import PeadHeuristicModel
 from atb.store_sqlite import SQLiteStore
@@ -47,6 +48,14 @@ def _load_signal():
     print("(no trained model found — using heuristic v0; run scripts/train_model.py)")
     return PeadHeuristicModel()
 
+def _load_analyst(mode: str):
+    """"off" needs no key and no anthropic package. It is not an outage, so it raises no alarm."""
+    if mode == "off":
+        print("(AI analyst: off. ML predictions are logged and graded; no trades can fire.)")
+        return NoAnalyst()
+    return LLMAnalyst(anthropic_completion())
+
+
 DEFAULT_UNIVERSE = ["AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "SPY", "QQQ"]
 
 
@@ -59,7 +68,11 @@ def main() -> None:
                          "(the PEAD candidates scan.py surfaces) — without this, unattended "
                          "runs only ever see the default universe and miss the strategy's "
                          "actual setups")
+    ap.add_argument("--analyst", default=os.environ.get("ATB_ANALYST") or "off",
+                    help="off (default: ML only, no AI key, no trades) or anthropic")
     args = ap.parse_args()
+    if args.analyst not in ("off", "anthropic"):    # argparse does not check defaults from the environment
+        ap.error(f"--analyst / ATB_ANALYST must be 'off' or 'anthropic', not {args.analyst!r}")
 
     key, secret = os.environ["ALPACA_API_KEY"], os.environ["ALPACA_SECRET_KEY"]
     provider = FinnhubProvider(price_provider=YFinanceProvider())
@@ -76,7 +89,7 @@ def main() -> None:
             print(f"(scan: +{len(added)} recent reporters: {','.join(added)})")
         symbols += added  # signal's entry_window (1-5d) gates the out-of-window ones
     signal = _load_signal()
-    analyst = LLMAnalyst(anthropic_completion())
+    analyst = _load_analyst(args.analyst)
     broker = AlpacaBroker(key, secret, paper=True)
     store = SQLiteStore("data/atb.db")
     predlog = PredictionLog("data/predictions.jsonl")
