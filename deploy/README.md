@@ -68,8 +68,9 @@ closes what should be closed, then opens new trades.
   (`git add -f`).
 - **History:** `data/paper_trades.jsonl`; totals are in the weekly report.
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
-- **"Not managed by the bot":** every pass lists what the account holds, shares included. Anything with this
-  label is not in the bot's records. It never sells it, and leaves that stock alone until you close it by hand.
+- **"Not managed by the bot":** the check, and every pass while the market is open, lists what the account
+  holds, shares included. Anything with this label is not in the bot's records. It never sells it, and leaves
+  that stock alone until you close it by hand.
 
 ## Tests
 
