@@ -20,23 +20,33 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import statistics
 import sys
 from datetime import date, datetime, timezone
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
+from atb.eval.grading import directional_return_pct  # noqa: E402
+
 PRED = REPO / "data" / "predictions.jsonl"
+SNAPS = REPO / "data" / "chain_snapshots.jsonl"
 TRADES = REPO / "data" / "paper_trades.jsonl"
 OUT_DIR = REPO / "evals"
 MODEL = "claude-sonnet-4-6"
 STALL_DAYS = 25     # longest normal gap between earnings waves since 2023 was 23 days
+ENOUGH_TRADES = 30
 
 
 def load_predictions() -> list[dict]:
-    if not PRED.exists():
+    return _rows(PRED)
+
+
+def _rows(path: Path) -> list[dict]:
+    if not path.exists():
         return []
     rows = []
-    for line in PRED.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         line = line.strip()
         if not line:
             continue
@@ -61,6 +71,53 @@ def conviction_label(r: dict) -> str:
     return "unknown"
 
 
+def _component(r: dict) -> str:
+    return (r.get("meta") or {}).get("component") or "legacy"
+
+
+def minus_spy(graded: list[dict]) -> dict[int, float]:
+    """{id(row): the call's return minus the same bet on SPY over the same days}. Nearly every call is
+    "up", so the plain return mostly measures the market.
+
+    Needs no price lookup: the daily job writes down every price it saw, SPY's too. If a stock's price on
+    file is not the one its call used, the job ran twice that day and SPY's price is from the other run.
+    Such a day is left out."""
+    seen = {(s.get("date"), s.get("symbol")): s.get("spot") for s in _rows(SNAPS)}
+    calls = [(r, ((r["date"], r["entry_ref"]), (r.get("graded_date"), r["exit_ref"])))
+             for r in graded if r.get("entry_ref") and r.get("exit_ref")]
+    ran_twice = {day for r, ends in calls for day, price in ends
+                 if abs((seen.get((day, r.get("symbol"))) or price) / price - 1) > 0.01}
+    out: dict[int, float] = {}
+    for r, ends in calls:
+        spy = [seen.get((day, "SPY")) for day, _ in ends if day not in ran_twice]
+        if len(spy) == 2 and all(spy):
+            out[id(r)] = (directional_return_pct(r["direction"], r["entry_ref"], r["exit_ref"])
+                          - directional_return_pct(r["direction"], *spy))
+    return out
+
+
+def luck(gap: float, margin: float) -> str:
+    """`margin` is two standard errors, as if every trade stood alone. Trades in one earnings season move
+    together, so a model with no skill gets past it far more often than the textbook 1 time in 20."""
+    if abs(gap) <= margin:
+        return "luck alone could explain it."
+    return (f"this is {'better' if gap > 0 else 'worse'} than SPY by more than luck usually explains. "
+            "Trades in one earnings season move together, so wait until a second season says the same.")
+
+
+def once_per_report(rows: list[dict]) -> list[dict]:
+    """The first call for each earnings report. A stock is scored on every day of its window, and those
+    calls are nearly the same bet, so counting them all makes the evidence look bigger than it is."""
+    first: dict[str, date] = {}
+    out = []
+    for r in sorted(rows, key=lambda r: r["date"]):
+        day = date.fromisoformat(r["date"])
+        if r["symbol"] not in first or (day - first[r["symbol"]]).days > 10:    # reports are about 90 days apart
+            first[r["symbol"]] = day
+            out.append(r)
+    return out
+
+
 def scorecard(rows: list[dict]) -> dict:
     graded = [r for r in rows if r.get("status") == "graded"]
     open_ = [r for r in rows if r.get("status") == "open"]
@@ -77,26 +134,27 @@ def scorecard(rows: list[dict]) -> dict:
     # Per-component: "ml" / "llm" / "combined" (rows without a component tag are
     # the pre-pivot morning-watch era → "legacy"). This is what answers "which
     # layer adds edge" — the gate question for Aug 20.
-    by_comp: dict[str, dict] = {}
+    groups: dict[str, list[dict]] = {}
     for r in graded:
-        comp = (r.get("meta") or {}).get("component") or "legacy"
-        b = by_comp.setdefault(comp, {"graded": 0, "correct": 0, "rets": [], "rose": 0, "priced": 0})
-        b["graded"] += 1
-        b["correct"] += int(bool(r.get("correct")))
-        if isinstance(r.get("return_pct"), (int, float)):
-            b["rets"].append(r["return_pct"])
-        if r.get("entry_ref") and r.get("exit_ref"):
-            b["priced"] += 1
-            b["rose"] += int(r["exit_ref"] > r["entry_ref"])
-    by_component = {
-        c: {"graded": b["graded"], "correct": b["correct"],
-            "hit_rate": round(b["correct"] / b["graded"], 3),
-            # What "always up" would have scored on the same rows. A 53% hit rate
-            # means nothing until it beats this.
-            "always_up_hit_rate": round(b["rose"] / b["priced"], 3) if b["priced"] else None,
-            "mean_return_pct": round(sum(b["rets"]) / len(b["rets"]), 2) if b["rets"] else None}
-        for c, b in by_comp.items()
-    }
+        groups.setdefault(_component(r), []).append(r)
+    if "ml" in groups:
+        groups["ml, once per report"] = once_per_report(groups["ml"])
+    beyond = minus_spy(graded)
+
+    def score(rows: list[dict]) -> dict:
+        n_correct = sum(bool(r.get("correct")) for r in rows)
+        rets = [r["return_pct"] for r in rows if isinstance(r.get("return_pct"), (int, float))]
+        priced = [r for r in rows if r.get("entry_ref") and r.get("exit_ref")]
+        gaps = [beyond[id(r)] for r in rows if id(r) in beyond]
+        return {"graded": len(rows), "correct": n_correct, "hit_rate": round(n_correct / len(rows), 3),
+                # What "always up" would have scored on the same rows. A 53% hit rate
+                # means nothing until it beats this.
+                "always_up_hit_rate": round(sum(r["exit_ref"] > r["entry_ref"] for r in priced) / len(priced), 3) if priced else None,
+                "mean_return_pct": round(statistics.mean(rets), 2) if rets else None,
+                "minus_spy_pct": round(statistics.mean(gaps), 2) if gaps else None,
+                "minus_spy_margin": round(2 * statistics.stdev(gaps) / len(gaps) ** 0.5, 2) if len(gaps) > 1 else None,
+                "minus_spy_rows": len(gaps)}
+    by_component = {c: score(rows) for c, rows in groups.items()}
 
     newest = dates[-1] if dates else None
     days_stale = (date.today() - date.fromisoformat(newest)).days if newest else None
@@ -116,20 +174,67 @@ def scorecard(rows: list[dict]) -> dict:
 
 def paper_section() -> str:
     """Real paper fills, spread included. The harsher and more honest half of the report."""
-    sys.path.insert(0, str(REPO))
     from atb.paper import TradeLog, summarize
     trades = TradeLog(TRADES).load()
     if not trades:
-        return "No paper trades yet."
+        return "No paper trades yet." + not_bought(load_predictions(), trades)
     s = summarize(trades)
     if not s["closed"]:
         return (f"{s['open']} open (${s['open_pnl_usd']:+,.0f} if sold now), none closed yet. "
-                f"{s['not_filled']} order(s) never filled.")
+                f"{s['not_filled']} order(s) never filled." + not_bought(load_predictions(), trades))
     return (f"| Closed | Winners | Profit/loss | Return on money spent | Calls / puts | Open (if sold now) | Never filled | No result |\n"
             f"|---|---|---|---|---|---|---|---|\n"
             f"| {s['closed']} | {s['winners']} | ${s['pnl_usd']:+,.0f} | {s['return_on_cost_pct']:+.1f}% | "
             f"{s['calls']} / {s['puts']} | {s['open']} (${s['open_pnl_usd']:+,.0f}) | {s['not_filled']} | {s['no_result']} |\n\n"
-            + ("Fewer than 30 closed trades: too few to judge.\n" if s["closed"] < 30 else ""))
+            + (f"Fewer than {ENOUGH_TRADES} closed trades: too few to judge.\n" if s["closed"] < ENOUGH_TRADES else "")
+            + in_shares(trades) + not_bought(load_predictions(), trades))
+
+
+def not_bought(calls: list[dict], trades: list[dict]) -> str:
+    """Strong calls of the last 30 days that never became a trade. Without this line, a season in which
+    everything was refused looks like a quiet one. With the AI on, only calls it agrees with may trade."""
+    from atb.paper import COOLDOWN_DAYS, MIN_ML_PROBABILITY, sessions_since
+    if (os.environ.get("ATB_ANALYST") or "off") != "off":
+        return ""
+    today, day = date.today(), date.fromisoformat
+    strong = [r for r in calls if _component(r) == "ml" and (r.get("conviction") or 0) >= MIN_ML_PROBABILITY
+              and (today - day(r["date"])).days <= 30
+              and sessions_since(day(r["date"]), today) > 1]                    # younger ones can still be bought
+    bought = {r["symbol"] for r in strong for t in trades
+              if t["symbol"] == r["symbol"] and t["status"] != "not_filled"
+              and abs((day(r["date"]) - day(t["signal_date"])).days) < COOLDOWN_DAYS}       # the same report
+    stocks = {r["symbol"] for r in strong}
+    if not stocks:
+        return ""
+    missed = sorted(stocks - bought)
+    return (f"\n\nStrong calls in the last 30 days: {len(stocks)} stocks, {len(bought)} bought."
+            + (f" Not bought: {', '.join(missed)}. The hourly paper-trade logs say why." if missed else ""))
+
+
+def in_shares(trades: list[dict]) -> str:
+    """The closed trades again, as plain bets on the stock minus the same bet on SPY. That takes out the
+    market, the spread and time decay, and leaves the call itself."""
+    done = [t for t in trades if t["status"] == "closed" and t.get("pnl_usd") is not None]
+    ends = ("spot_at_entry", "spot_at_exit", "spy_at_entry", "spy_at_exit")
+    rows = [(t["pnl_pct"], directional_return_pct(t["direction"], t["spot_at_entry"], t["spot_at_exit"]),
+             directional_return_pct(t["direction"], t["spy_at_entry"], t["spy_at_exit"]))
+            for t in done if all(t.get(k) for k in ends)]
+    left_out = f"{len(done) - len(rows)} closed trade(s) left out: a stock or SPY price is missing.\n" if len(rows) < len(done) else ""
+    head = ("\n### The same trades in shares\n\n"
+            "What the stock did in the direction of the call, minus the same bet on SPY over the same dates. "
+            "Above zero, the calls beat the market.\n\n")
+    if not rows:
+        return head + left_out
+    option, stock, spy = (statistics.mean(x) for x in zip(*rows))
+    beyond = [st - sp for _, st, sp in rows]
+    if len(rows) < ENOUGH_TRADES:
+        note = f"Averages per trade. Fewer than {ENOUGH_TRADES} trades: too few to judge.\n"
+    else:
+        margin = 2 * statistics.stdev(beyond) / len(rows) ** 0.5
+        note = f"Averages per trade. Give or take at least {margin:.1f}%, so {luck(stock - spy, margin)}\n"
+    return (head + "| Trades | Option | Stock | SPY | Stock minus SPY | Beat SPY |\n|---|---|---|---|---|---|\n"
+            f"| {len(rows)} | {option:+.1f}% | {stock:+.1f}% | {spy:+.1f}% | {stock - spy:+.1f}% | {sum(b > 0 for b in beyond)} |\n\n"
+            + note + left_out)
 
 
 def stall_warning(card: dict) -> str:
@@ -138,8 +243,9 @@ def stall_warning(card: dict) -> str:
     if d is None or d <= STALL_DAYS:
         return ""
     return (f"> **PIPELINE STALLED: no new prediction for {d} days** (newest {card['newest_entry']}). "
-            "Every number below is frozen, not current. Check the latest daily-run log for "
-            "`LLM analyst down` or provider errors.\n\n")
+            "Every number below is frozen, not current. Open the latest daily-run on GitHub. Red: read its error. "
+            "Green: the job works, and probably no company on the list has reported lately. That is normal only "
+            "between earnings seasons.\n\n")
 
 
 def narrative(card: dict) -> str:
@@ -179,13 +285,18 @@ def render(card: dict, verdict: str) -> str:
         for c, b in sorted(card["by_conviction"].items())
     ) or "| — | 0 | 0 | — |"
     comp_rows = "\n".join(
-        f"| {c} | {b['graded']} | {b['hit_rate']:.0%} | "
-        f"{(f'{b['always_up_hit_rate']:.0%}' if b['always_up_hit_rate'] is not None else '—')} | "
-        f"{(f'{b['mean_return_pct']:+.2f}%' if b['mean_return_pct'] is not None else '—')} |"
+        f"| {c} | {b['graded']} | {b['hit_rate']:.1%} | "
+        f"{(f'{b['always_up_hit_rate']:.1%}' if b['always_up_hit_rate'] is not None else '—')} | "
+        f"{(f'{b['mean_return_pct']:+.2f}%' if b['mean_return_pct'] is not None else '—')} | "
+        f"{(f'{b['minus_spy_pct']:+.2f}% ({b['minus_spy_rows']})' if b['minus_spy_rows'] else '—')} |"
         for c, b in sorted(card["by_component"].items())
-    ) or "| — | 0 | — | — | — |"
+    ) or "| — | 0 | — | — | — | — |"
     hit = f"{card['hit_rate']:.1%}" if card["hit_rate"] is not None else "—"
     mean = f"{card['mean_return_pct']:+.2f}%" if card["mean_return_pct"] is not None else "—"
+    once = card["by_component"].get("ml, once per report") or {}
+    margin = (f"\nThat line is {once['minus_spy_pct']:+.2f}% against SPY, give or take at least {once['minus_spy_margin']:.2f}%, "
+              f"so {luck(once['minus_spy_pct'], once['minus_spy_margin'])}"
+              if once.get("minus_spy_rows", 0) >= ENOUGH_TRADES else "")
     return f"""# Weekly eval — {card['asof']}
 
 Generated by `scripts/weekly_eval.py` in GitHub Actions ({datetime.now(timezone.utc).isoformat(timespec='seconds')}).
@@ -215,9 +326,14 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 
 ### By component (ml = signal alone, llm = analyst alone, combined = the gate; legacy = pre-pivot era)
 
-| Component | Graded | Hit rate | Always-up on same rows | Mean return |
-|---|---|---|---|---|
+| Component | Graded | Hit rate | Always-up on same rows | Mean return | Minus SPY (rows) |
+|---|---|---|---|---|---|
 {comp_rows}
+
+Minus SPY: the return in the direction of the call, less the same bet on SPY over the same days (for a down call, a
+bet that SPY falls). Above zero beats the market. It covers fewer rows than Mean return, because some days have no
+usable SPY price on file, so do not compare those two columns. A stock is scored on several days after one report,
+which is nearly the same bet, so judge the model on "once per report".{margin}
 
 ## Paper trades
 

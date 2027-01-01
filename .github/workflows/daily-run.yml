@@ -51,7 +51,11 @@ jobs:
       ATB_ANALYST: ${{ vars.ATB_ANALYST || 'off' }}
       PYTHONIOENCODING: utf-8
     steps:
+      # ref: main, not the commit that triggered us. A run that waited, or an old run started again, would
+      # otherwise begin from an old history, and its new rows could not be merged back.
       - uses: actions/checkout@v4
+        with:
+          ref: main
 
       - uses: actions/setup-python@v5
         with:
@@ -60,8 +64,7 @@ jobs:
 
       - name: Install dependencies
         run: |
-          python -m pip install --quiet --upgrade pip
-          pip install --quiet alpaca-py anthropic finnhub-python yfinance \
+          pip install --quiet -c requirements.txt alpaca-py anthropic finnhub-python yfinance \
             pandas python-dotenv
 
       - name: Guard — secrets present
@@ -75,16 +78,22 @@ jobs:
         run: python scripts/grade.py
 
       - name: Scan for PEAD candidates
+        timeout-minutes: 10         # it only prints a list; when Yahoo or Finnhub hangs, leave the brain its time
         run: python scripts/scan.py
 
+      # !cancelled(): a problem in grading or in the scan must not cost the day's predictions and option
+      # prices. Grading can be done tomorrow, those are gone for good.
       - name: Run the brain (predictions only; paper-trade.yml places the orders)
+        if: ${{ !cancelled() }}
         run: |
           # --with-scan appends recent liquid reporters (the actual PEAD
           # candidates) to the default universe; without it the automation
           # only ever evaluates 9 mega-caps and misses the strategy.
           python scripts/run_once.py --with-scan
 
+      # Even if a step above failed or ran out of time: keep what was collected.
       - name: Commit prediction log + chain snapshots back to main
+        if: always()
         run: |
           git config user.name "atb-daily-bot"
           git config user.email "actions@users.noreply.github.com"
@@ -124,21 +133,36 @@ jobs:
           git commit -m "ai-trading-bot: mirror daily run $(date -u '+%Y-%m-%d')"
           # obsidian-git on the desktop may race us — rebase-retry, never force
           for i in 1 2 3; do
-            git push origin main && break || git pull --rebase origin main
+            git push origin main && exit 0
+            git pull --rebase origin main
           done
+          echo "::error::Could not push to the vault."
+          exit 1
 
       # Deliberately LAST and deliberately NOT `|| true`. Last, so a reporter
       # failure can never cost us the prediction/snapshot commit above (that
       # data is unrecoverable — chain snapshots cannot be backfilled). Not
       # swallowed, so a missing secret or a dashboard outage turns the run red
       # instead of exiting 0 with a silently stale feed, which is exactly how
-      # this went unnoticed before 2026-08-13.
+      # this went unnoticed before 2026-08-13. !cancelled(): a failed vault push must not cost the report.
       - name: Report to ceos-enterprise dashboard
+        if: ${{ !cancelled() }}
         run: python scripts/report.py
 
-      # Runs even if the dashboard report above failed, so the two problems never hide each other.
-      - name: Fail if the LLM analyst was down
-        if: always() && env.LLM_DOWN == '1'
+      # Three runs in December 2026 began hours before the market opened and saved no prices. Nothing said so.
+      # The prices are filed under the last session that has opened, so ask for that day and not for today's.
+      - name: Fail if no option prices were saved for this session
+        if: always()
         run: |
-          echo "::error::The LLM analyst failed on this run. ML calls and snapshots were saved. Check ANTHROPIC_API_KEY."
+          day=$(python -c "from trader_core.execution.risk import market_day; print(market_day())")
+          grep -q "\"date\": \"$day\"" data/chain_snapshots.jsonl && exit 0
+          echo "::error::No option prices were saved for $day. If the US market is open now, run daily-run again by hand: a missed day cannot be recovered."
+          exit 1
+
+      # Runs even if the dashboard report above failed, so the two problems never hide each other.
+      - name: Fail if the LLM analyst was down or stocks were skipped
+        if: always() && (env.LLM_DOWN == '1' || env.STOCKS_SKIPPED == '1')
+        run: |
+          [ "$LLM_DOWN" != 1 ] || echo "::error::The LLM analyst failed on this run. ML calls and snapshots were saved. Check ANTHROPIC_API_KEY."
+          [ "$STOCKS_SKIPPED" != 1 ] || echo "::error::Some stocks got no prediction. The brain step names them. The rest was saved. Run daily-run again before the next market open to fill the gap."
           exit 1

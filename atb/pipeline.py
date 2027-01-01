@@ -24,7 +24,7 @@ from trader_core.config import Config
 from trader_core.execution.executor import execute_entry
 from trader_core.execution.intent import LONG_CALL, TradeIntent
 from trader_core.execution.resolver import resolve_contract
-from trader_core.execution.risk import PT, RiskState, approve
+from trader_core.execution.risk import PT, RiskState, approve, market_day
 from trader_core.execution.sizing import size_position
 
 from .eval.predictions import Prediction, PredictionLog
@@ -104,7 +104,7 @@ def run_symbol(
     execute: bool = False,
 ) -> Decision:
     cfg = cfg or Config()
-    asof = asof or date.today()
+    asof = asof or market_day()
     now_pt = now_pt or datetime.now(PT)
 
     fv = compute_features(provider, symbol, asof=asof)

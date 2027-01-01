@@ -24,8 +24,9 @@ try:
 except Exception:
     pass
 
+from atb.chain_snapshots import DEFAULT_PATH as SNAPSHOTS, ChainSnapshots
 from atb.eval.predictions import PredictionLog
-from atb.paper import LEDGER, LIVE, PaperTrader, TradeLog, WouldTrade, summarize
+from atb.paper import LEDGER, LIVE, PaperTrader, TradeLog, WouldTrade, sessions_since, summarize
 from trader_core.broker.alpaca_client import AlpacaBroker
 from trader_core.execution.intent import LONG_CALL, TradeIntent
 from trader_core.execution.resolver import resolve_contract
@@ -49,6 +50,24 @@ class DryLog(TradeLog):
         pass
 
 
+def holdings(broker, trades: list[dict]) -> str:
+    """Everything in the account, shares too. The bot never sells what is not in its records, so say which."""
+    ours = {t["occ_symbol"] for t in trades if t["status"] in LIVE}
+    return ", ".join(f"{p.quantity} x {p.occ_symbol}" + ("" if p.occ_symbol in ours else " (not managed by the bot)")
+                     for p in broker.list_positions()) or "none"
+
+
+def daily_run_is_missing(today: date, calls: list) -> str | None:
+    """GitHub sometimes never starts a job, and a job that never started cannot turn red. The daily run
+    saves prices every session, so old prices mean it is gone, and with it every new trade. If it saved
+    calls but no prices it did run, and is red itself."""
+    saved = [r.get("date") or "" for r in ChainSnapshots(SNAPSHOTS)._rows()] + [c.date for c in calls]
+    newest = max(saved, default="")
+    if newest and sessions_since(date.fromisoformat(newest), today) > 2:        # 1 is normal, 2 is one missed day
+        return f"daily-run has saved nothing since {newest}, so there are no new calls to trade. Start it by hand"
+    return None
+
+
 def check(broker) -> None:
     """Read-only. Exercises every call a trade depends on, so a problem shows up before earnings season."""
     bad = []
@@ -70,7 +89,7 @@ def check(broker) -> None:
 
     probe("options level is 2 or higher", broker.options_level, lambda v: v >= 2)
     probe("has buying power", lambda: broker.buying_power_usd() > 0, bool)
-    probe("option positions in the account", lambda: len(broker.list_positions()), lambda v: True)
+    probe("positions in the account", lambda: holdings(broker, TradeLog(LEDGER).load()), lambda v: True)
     probe("market clock", broker.market_is_open, lambda v: v in (True, False))
     probe("an unknown order reads as never sent", lambda: broker.find_order_by_client_id("atb-check-none"), lambda v: v is None)
     probe("our orders in the last week", lambda: len(broker.recent_orders("atb-", datetime.now(timezone.utc) - timedelta(days=7))), lambda v: True)
@@ -106,10 +125,21 @@ def main() -> None:
         print(f"nothing to do until it opens; {sum(t['status'] in LIVE for t in log.load())} trade(s) live")
         return
     trader = PaperTrader(broker if args.execute else DryBroker(broker), log, mode=mode)
+    calls = []
     try:
-        trader.run(PredictionLog("data/predictions.jsonl").load(), wait=lambda: time.sleep(20))
+        calls = PredictionLog("data/predictions.jsonl").load()
+    except Exception as e:              # selling does not need them
+        trader.errors.append(f"could not read the predictions, so not buying: {type(e).__name__}: {str(e)[:120]}")
+    try:
+        trader.run(calls, wait=lambda: time.sleep(20))
     except Exception as e:              # still print the summary and a readable error
         trader.errors.append(f"pass stopped early: {type(e).__name__}: {str(e)[:160]}")
+    trader.note_prices()                # after the orders, whatever happened to them
+    trader.errors += filter(None, [daily_run_is_missing(trader.today, calls)])
+    try:
+        print("positions in the account:", holdings(broker, trader.trades))
+    except Exception as e:              # only information: it must not turn a good pass red
+        print(f"positions in the account: could not read them: {type(e).__name__}: {str(e)[:120]}")
     print("SUMMARY", summarize(trader.trades))
     if not args.execute and any(t["status"] in LIVE for t in trader.trades):
         print("::warning title=paper trade::Trades are open but ATB_EXECUTE is off, so nothing will sell them.")

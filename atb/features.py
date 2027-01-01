@@ -17,6 +17,7 @@ from datetime import date, timedelta
 from typing import Any
 
 from trader_core.execution.intent import LONG_CALL, LONG_PUT, TradeIntent
+from trader_core.execution.risk import market_day
 
 from .chain_snapshots import ChainSnapshots
 from .data.provider import MarketDataProvider, PriceBar
@@ -171,7 +172,7 @@ def _enrich_chain(fv: FeatureVector, provider, asof: date) -> None:
 
 def compute_features(provider: MarketDataProvider, symbol: str, *,
                      asof: date | None = None) -> FeatureVector:
-    asof = asof or date.today()
+    asof = asof or market_day()
     bars: list[PriceBar] = provider.daily_bars(symbol, lookback_days=500)
     fv = FeatureVector(symbol=symbol, asof=asof)
     if not bars:
@@ -224,7 +225,7 @@ def compute_features(provider: MarketDataProvider, symbol: str, *,
 
     # macro regime + options chain (today-only: snapshots are "today's chain")
     fv.vix, fv.vix_5d_change = _vix_regime(provider, asof)
-    if asof == date.today():
+    if asof == market_day():
         _enrich_chain(fv, provider, asof)
     return fv
 

@@ -236,7 +236,7 @@ class PaperTrader:
         if reason is None:
             self.say(f"  hold    {t['occ_symbol']}: {(mark / t['entry_price'] - 1) * 100:+.0f}%")
             return
-        t["exit_reason"] = reason                         # survives a lost reply
+        t.update(exit_reason=reason, sell_sent_at=self._stamp())        # survives a lost reply
         self.broker.place_order(contract=held[t["occ_symbol"]], side="sell", quantity=t["qty"],
                                 order_type="market", client_order_id=cid)
         # Count the attempt only once the order exists. If sending fails half way, the next pass
@@ -280,7 +280,8 @@ class PaperTrader:
         return None
 
     def _try_entry(self, p) -> str:
-        spot = self.broker.underlying_price(p.symbol) or p.entry_ref
+        quote = self.broker.underlying_price(p.symbol)
+        spot = quote or p.entry_ref
         intent = TradeIntent(underlying=p.symbol, direction=LONG_CALL if p.direction == "up" else LONG_PUT,
                              target_dte=35, strike_rule="ATM", signal_id=p.id, price_ref=None,
                              conviction=p.conviction or 0.0, meta={})
@@ -296,7 +297,10 @@ class PaperTrader:
             return "open interest unknown"
         live = [t for t in self.trades if t["status"] in LIVE]
         exposure = sum((t.get("entry_price") or t["limit_price"]) * 100 * t["qty"] for t in live)
+        # What closed today, plus what this pass has just sent to be sold at a loss: that is not booked yet.
         today_pnl = sum(t.get("pnl_usd") or 0 for t in self.trades if (t.get("closed_at") or "")[:10] == self._stamp()[:10])
+        today_pnl += sum(min(0.0, t["last_bid"] - t["entry_price"]) * 100 * t["qty"]
+                         for t in live if t["status"] == "exiting" and "last_bid" in t)
         ok, why = approve(
             state=RiskState(daily_realized_pnl_usd=today_pnl), now_pt=self.now.astimezone(PT),
             open_position_count=len(live), open_exposure_usd=exposure,
@@ -324,7 +328,7 @@ class PaperTrader:
             "expiry": c.expiry.isoformat(), "qty": sz.contracts, "status": "entering",
             "entry_order_id": o.broker_order_id, "submitted_at": self._stamp(), "limit_price": c.ask,
             "entry_bid": c.bid, "entry_ask": c.ask, "entry_spread_pct": round(c.spread_pct, 1),
-            "open_interest": c.open_interest, "spot_at_entry": spot})
+            "open_interest": c.open_interest, "spot_at_entry": quote})
         self.log.save(self.trades)
         return f"ORDER buy {sz.contracts} x {c.occ_symbol} at ${c.ask:.2f} (spread {c.spread_pct:.0f}%)"
 
@@ -360,6 +364,26 @@ class PaperTrader:
         if any(t["status"] in ("entering", "exiting") for t in self.trades):
             wait()                       # give marketable orders a moment, then record the fills
             self.settle()
+
+    # ---- 4. for the weekly report: what the stock and the market did ----
+
+    def note_prices(self) -> None:
+        """SPY's price for trades opened in this pass, the stock's and SPY's for trades closed in it.
+        Call it last: every order is sent and saved by then, so a lookup that fails leaves a gap in
+        the report and nothing else. Gaps are not filled later, when the price would be wrong.
+        A close with no known result gets none: after a stock split the price would look like a crash.
+        Nor does a sell from an earlier day that this pass only found out about: the stock has moved since."""
+        opened = [t for t in self.trades if t["submitted_at"] == self._stamp()]
+        closed = [t for t in self.trades if t.get("closed_at") == self._stamp() and t.get("pnl_usd") is not None
+                  and (t["exit_reason"] == "expired" or t.get("sell_sent_at", "")[:10] == self._stamp()[:10])]
+        if not opened and not closed:
+            return
+        spy = self.broker.underlying_price("SPY")       # None if the lookup fails
+        for t in opened:
+            t["spy_at_entry"] = spy
+        for t in closed:
+            t.update(spot_at_exit=self.broker.underlying_price(t["symbol"]), spy_at_exit=spy)
+        self.log.save(self.trades)
 
 
 def summarize(trades: list[dict]) -> dict:

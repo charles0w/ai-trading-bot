@@ -28,14 +28,17 @@ from .provider import EarningsEvent, OptionQuote, PriceBar
 
 class FinnhubProvider:
     BASE = "https://finnhub.io/api/v1"
+    MAX_WAIT = 300          # seconds one script may spend waiting for the call limit to reset or a hiccup to pass
 
     def __init__(self, api_key: str | None = None, *, price_provider=None, fetch_json=None):
         self.api_key = api_key or os.environ.get("FINNHUB_API_KEY")
         self.price_provider = price_provider
         self._fetch = fetch_json or self._http_fetch
+        self._waited = 0
 
     # --- HTTP -----------------------------------------------------------
-    def _http_fetch(self, path: str, params: dict, *, retries: int = 3):
+    def _http_fetch(self, path: str, params: dict):
+        import http.client
         import json
         import time
         import urllib.error
@@ -46,15 +49,18 @@ class FinnhubProvider:
         # Auth via header (per Finnhub docs) keeps the key out of URLs/logs.
         url = f"{self.BASE}{path}?{urllib.parse.urlencode(params)}"
         req = urllib.request.Request(url, headers={"X-Finnhub-Token": self.api_key})
-        for attempt in range(retries):
+        while True:
             try:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     return json.loads(r.read().decode())
-            except urllib.error.HTTPError as e:
-                if e.code == 429 and attempt < retries - 1:  # rate limited; back off
-                    time.sleep(1.5 * (attempt + 1))
-                    continue
-                raise
+            except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:      # OSError: every network error
+                # 429 is the call limit. It is per minute and resets by itself, so wait it out. Giving up after
+                # a few seconds dropped 40 stocks in nine runs of Oct-Nov 2026, TXN and TMO on every day they
+                # could have traded. 5xx, hang-ups and half replies usually pass too. 401, 403 and 404 never do.
+                if getattr(e, "code", 503) < 429 or self._waited >= self.MAX_WAIT:
+                    raise
+                time.sleep(15)
+                self._waited += 15
 
     # --- earnings (the part Finnhub is good at) -------------------------
     def _surprise_stdev(self, symbol: str) -> float | None:
@@ -71,7 +77,15 @@ class FinnhubProvider:
         if symbol:
             params["symbol"] = symbol
         cal = self._fetch("/calendar/earnings", params) or {}
-        return cal.get("earningsCalendar", []) if isinstance(cal, dict) else []
+        rows = cal.get("earningsCalendar", []) if isinstance(cal, dict) else []
+        # A reply holds about 1,500 rows, newest first, and the rest is cut without a word. In Nov 2026 a
+        # week's worth lost its oldest days. So ask again for the days that are missing from this reply.
+        oldest = min((r["date"] for r in rows if r.get("date")), default="")
+        # The oldest day may be cut in half, so it is asked for again, unless it is all we got: then the day before.
+        if not symbol and frm.isoformat() < oldest and frm < to:
+            until = min(date.fromisoformat(oldest), to - timedelta(days=1))
+            rows = rows + [r for r in self.earnings_calendar(frm, until) if r not in rows]
+        return rows
 
     def recent_earnings(self, symbol: str, *, asof: date) -> EarningsEvent | None:
         items = self.earnings_calendar(asof - timedelta(days=150), asof, symbol)
