@@ -71,6 +71,8 @@ closes what should be closed, then opens new trades.
   The weekly report also gives each result minus the same bet on SPY. Above zero beats the market.
 - **Test it hard before changing `atb/paper.py`:** `python tests/season_sim.py 1000` plays 1,000 random seasons
   with outages, lost replies and splits against a fake broker, and compares the bot's records with the truth (half a minute).
+- **"daily-run has saved nothing since ...":** GitHub never started the daily job for two sessions in a row.
+  Actions → daily-run → Run workflow. Without it there are no new calls to trade.
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
 - **"Not managed by the bot":** the check, and every pass while the market is open, lists what the account
   holds, shares included. Anything with this label is not in the bot's records. It never sells it, and leaves

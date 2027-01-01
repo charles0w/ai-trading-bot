@@ -75,9 +75,9 @@ def _component(r: dict) -> str:
     return (r.get("meta") or {}).get("component") or "legacy"
 
 
-def minus_spy(graded: list[dict]) -> dict[str, list[float]]:
-    """Per component, each call's return minus the same bet on SPY over the same days. Nearly every call
-    is "up", so the plain return mostly measures the market.
+def minus_spy(graded: list[dict]) -> dict[int, float]:
+    """{id(row): the call's return minus the same bet on SPY over the same days}. Nearly every call is
+    "up", so the plain return mostly measures the market.
 
     Needs no price lookup: the daily job writes down every price it saw, SPY's too. If a stock's price on
     file is not the one its call used, the job ran twice that day and SPY's price is from the other run.
@@ -87,13 +87,25 @@ def minus_spy(graded: list[dict]) -> dict[str, list[float]]:
              for r in graded if r.get("entry_ref") and r.get("exit_ref")]
     ran_twice = {day for r, ends in calls for day, price in ends
                  if abs((seen.get((day, r.get("symbol"))) or price) / price - 1) > 0.01}
-    out: dict[str, list[float]] = {}
+    out: dict[int, float] = {}
     for r, ends in calls:
         spy = [seen.get((day, "SPY")) for day, _ in ends if day not in ran_twice]
         if len(spy) == 2 and all(spy):
-            out.setdefault(_component(r), []).append(
-                directional_return_pct(r["direction"], r["entry_ref"], r["exit_ref"])
-                - directional_return_pct(r["direction"], *spy))
+            out[id(r)] = (directional_return_pct(r["direction"], r["entry_ref"], r["exit_ref"])
+                          - directional_return_pct(r["direction"], *spy))
+    return out
+
+
+def once_per_report(rows: list[dict]) -> list[dict]:
+    """The first call for each earnings report. A stock is scored on every day of its window, and those
+    calls are nearly the same bet, so counting them all makes the evidence look bigger than it is."""
+    first: dict[str, date] = {}
+    out = []
+    for r in sorted(rows, key=lambda r: r["date"]):
+        day = date.fromisoformat(r["date"])
+        if r["symbol"] not in first or (day - first[r["symbol"]]).days > 10:    # reports are about 90 days apart
+            first[r["symbol"]] = day
+            out.append(r)
     return out
 
 
@@ -113,28 +125,27 @@ def scorecard(rows: list[dict]) -> dict:
     # Per-component: "ml" / "llm" / "combined" (rows without a component tag are
     # the pre-pivot morning-watch era → "legacy"). This is what answers "which
     # layer adds edge" — the gate question for Aug 20.
-    by_comp: dict[str, dict] = {}
+    groups: dict[str, list[dict]] = {}
     for r in graded:
-        b = by_comp.setdefault(_component(r), {"graded": 0, "correct": 0, "rets": [], "rose": 0, "priced": 0})
-        b["graded"] += 1
-        b["correct"] += int(bool(r.get("correct")))
-        if isinstance(r.get("return_pct"), (int, float)):
-            b["rets"].append(r["return_pct"])
-        if r.get("entry_ref") and r.get("exit_ref"):
-            b["priced"] += 1
-            b["rose"] += int(r["exit_ref"] > r["entry_ref"])
+        groups.setdefault(_component(r), []).append(r)
+    if "ml" in groups:
+        groups["ml, once per report"] = once_per_report(groups["ml"])
     beyond = minus_spy(graded)
-    by_component = {
-        c: {"graded": b["graded"], "correct": b["correct"],
-            "hit_rate": round(b["correct"] / b["graded"], 3),
-            # What "always up" would have scored on the same rows. A 53% hit rate
-            # means nothing until it beats this.
-            "always_up_hit_rate": round(b["rose"] / b["priced"], 3) if b["priced"] else None,
-            "mean_return_pct": round(sum(b["rets"]) / len(b["rets"]), 2) if b["rets"] else None,
-            "minus_spy_pct": round(statistics.mean(beyond[c]), 2) if c in beyond else None,
-            "minus_spy_rows": len(beyond.get(c, []))}
-        for c, b in by_comp.items()
-    }
+
+    def score(rows: list[dict]) -> dict:
+        n_correct = sum(bool(r.get("correct")) for r in rows)
+        rets = [r["return_pct"] for r in rows if isinstance(r.get("return_pct"), (int, float))]
+        priced = [r for r in rows if r.get("entry_ref") and r.get("exit_ref")]
+        gaps = [beyond[id(r)] for r in rows if id(r) in beyond]
+        return {"graded": len(rows), "correct": n_correct, "hit_rate": round(n_correct / len(rows), 3),
+                # What "always up" would have scored on the same rows. A 53% hit rate
+                # means nothing until it beats this.
+                "always_up_hit_rate": round(sum(r["exit_ref"] > r["entry_ref"] for r in priced) / len(priced), 3) if priced else None,
+                "mean_return_pct": round(statistics.mean(rets), 2) if rets else None,
+                "minus_spy_pct": round(statistics.mean(gaps), 2) if gaps else None,
+                "minus_spy_margin": round(2 * statistics.stdev(gaps) / len(gaps) ** 0.5, 2) if len(gaps) > 1 else None,
+                "minus_spy_rows": len(gaps)}
+    by_component = {c: score(rows) for c, rows in groups.items()}
 
     newest = dates[-1] if dates else None
     days_stale = (date.today() - date.fromisoformat(newest)).days if newest else None
@@ -157,17 +168,35 @@ def paper_section() -> str:
     from atb.paper import TradeLog, summarize
     trades = TradeLog(TRADES).load()
     if not trades:
-        return "No paper trades yet."
+        return "No paper trades yet." + not_bought(load_predictions(), trades)
     s = summarize(trades)
     if not s["closed"]:
         return (f"{s['open']} open (${s['open_pnl_usd']:+,.0f} if sold now), none closed yet. "
-                f"{s['not_filled']} order(s) never filled.")
+                f"{s['not_filled']} order(s) never filled." + not_bought(load_predictions(), trades))
     return (f"| Closed | Winners | Profit/loss | Return on money spent | Calls / puts | Open (if sold now) | Never filled | No result |\n"
             f"|---|---|---|---|---|---|---|---|\n"
             f"| {s['closed']} | {s['winners']} | ${s['pnl_usd']:+,.0f} | {s['return_on_cost_pct']:+.1f}% | "
             f"{s['calls']} / {s['puts']} | {s['open']} (${s['open_pnl_usd']:+,.0f}) | {s['not_filled']} | {s['no_result']} |\n\n"
             + (f"Fewer than {ENOUGH_TRADES} closed trades: too few to judge.\n" if s["closed"] < ENOUGH_TRADES else "")
-            + in_shares(trades))
+            + in_shares(trades) + not_bought(load_predictions(), trades))
+
+
+def not_bought(calls: list[dict], trades: list[dict]) -> str:
+    """Strong calls of the last 30 days that never became a trade. Without this line, a season in which
+    everything was refused looks like a quiet one."""
+    from atb.paper import COOLDOWN_DAYS, MIN_ML_PROBABILITY, sessions_since
+    today = date.today()
+    strong = {r["symbol"] for r in calls
+              if _component(r) == "ml" and (r.get("conviction") or 0) >= MIN_ML_PROBABILITY
+              and (today - date.fromisoformat(r["date"])).days <= 30
+              and sessions_since(date.fromisoformat(r["date"]), today) > 1}     # younger ones can still be bought
+    bought = {t["symbol"] for t in trades if t["status"] != "not_filled"
+              and (today - date.fromisoformat(t["signal_date"])).days <= 30 + COOLDOWN_DAYS}
+    if not strong:
+        return ""
+    missed = sorted(strong - bought)
+    return (f"\n\nStrong calls in the last 30 days: {len(strong)} stocks, {len(strong & bought)} bought."
+            + (f" Not bought: {', '.join(missed)}. The hourly paper-trade logs say why." if missed else ""))
 
 
 def in_shares(trades: list[dict]) -> str:
@@ -254,6 +283,9 @@ def render(card: dict, verdict: str) -> str:
     ) or "| — | 0 | — | — | — | — |"
     hit = f"{card['hit_rate']:.1%}" if card["hit_rate"] is not None else "—"
     mean = f"{card['mean_return_pct']:+.2f}%" if card["mean_return_pct"] is not None else "—"
+    once = card["by_component"].get("ml, once per report") or {}
+    margin = (f"\nThat line is {once['minus_spy_pct']:+.2f}% against SPY, give or take at least {once['minus_spy_margin']:.2f}%."
+              if once.get("minus_spy_margin") is not None else "")
     return f"""# Weekly eval — {card['asof']}
 
 Generated by `scripts/weekly_eval.py` in GitHub Actions ({datetime.now(timezone.utc).isoformat(timespec='seconds')}).
@@ -288,8 +320,8 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 {comp_rows}
 
 Minus SPY: the return in the direction of the call, less the same bet on SPY over the same days. Above zero beats
-the market. It covers fewer rows than Mean return, because some days have no usable SPY price on file. The same stock
-on neighbouring days is nearly the same bet, so the evidence is thinner than the row count suggests.
+the market. It covers fewer rows than Mean return, because some days have no usable SPY price on file. A stock is
+scored on several days after one report, which is nearly the same bet, so judge the model on "once per report".{margin}
 
 ## Paper trades
 

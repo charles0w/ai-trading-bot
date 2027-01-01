@@ -604,6 +604,26 @@ def test_not_being_able_to_list_positions_does_not_fail_a_pass(script, capsys):
     assert "could not read them: ConnectionError" in out and "SUMMARY" in out and "::error" not in out
 
 
+@pytest.mark.parametrize("newest,red", [("2027-01-22", False), ("2027-01-21", False), ("2027-01-20", True), (None, False)])
+def test_a_daily_run_that_stopped_coming_turns_the_hourly_run_red(monkeypatch, tmp_path, newest, red):
+    """MON is Jan 25: Friday's prices are normal, Thursday's mean one missed day, Wednesday's two."""
+    import paper_trade as mod
+    monkeypatch.setattr(mod, "SNAPSHOTS", str(tmp_path / "s.jsonl"))
+    if newest:
+        (tmp_path / "s.jsonl").write_text(f'{{"date": "2026-12-01"}}\n{{"date": "{newest}"}}\n{{"date": "2026-12-02"}}\n')
+    assert bool(mod.daily_run_is_missing(MON.date())) == red
+
+
+def test_that_alarm_reaches_the_run(script, capsys):
+    mod, ex, _, mp = script
+    Path("data/chain_snapshots.jsonl").write_text('{"date": "2026-12-01"}\n')
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    with pytest.raises(SystemExit):
+        mod.main()
+    assert "::error title=paper trade::daily-run has saved nothing since 2026-12-01" in capsys.readouterr().out
+    assert len(ex.sent) == 1                                                    # it still trades what it has
+
+
 def test_account_limits_bind(world):
     from trader_core.config import Config
 

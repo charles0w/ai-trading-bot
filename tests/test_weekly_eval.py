@@ -61,7 +61,8 @@ def test_paper_trades_are_reported_with_a_small_sample_warning(monkeypatch, tmp_
     f = tmp_path / "t.jsonl"
     monkeypatch.setattr(we, "TRADES", f)
     assert we.paper_section() == "No paper trades yet."
-    f.write_text("".join(json.dumps({"status": "closed", "pnl_usd": p, "entry_price": 5.0, "qty": 1, "direction": "up"}) + "\n" for p in (250, -150)))
+    f.write_text("".join(json.dumps({"status": "closed", "pnl_usd": p, "entry_price": 5.0, "qty": 1, "direction": "up",
+                                     "symbol": "X", "signal_date": "2027-01-25"}) + "\n" for p in (250, -150)))
     out = we.paper_section()
     assert "| 2 | 1 | $+100 | +10.0% | 2 / 0 | 0 ($+0) |" in out and "too few to judge" in out
     assert "## Paper trades" in we.render(we.scorecard([_row(3)]), "ok")
@@ -117,6 +118,7 @@ def test_a_day_the_job_ran_twice_is_left_out(snaps):
 
 def _trade(stock, spy, direction="up", pnl=50.0, **k):
     return {"status": "closed", "pnl_usd": pnl, "pnl_pct": pnl and pnl / 5, "entry_price": 5.0, "qty": 1, "direction": direction,
+            "symbol": "X", "signal_date": "2027-01-25",
             "spot_at_entry": 200.0, "spot_at_exit": 200.0 + 2 * stock, "spy_at_entry": 700.0, "spy_at_exit": 700.0 + 7 * spy, **k}
 
 
@@ -145,6 +147,27 @@ def test_trades_that_cannot_be_compared_are_counted_not_guessed(monkeypatch, tmp
 def test_with_enough_trades_the_report_says_if_it_could_be_luck(monkeypatch, tmp_path, edge, verdict):
     out = _paper(monkeypatch, tmp_path, [_trade(1 + edge + (5 if i % 2 else -5), 1) for i in range(30)])
     assert verdict in out and "Give or take at least 1.9%" in out and "too few" not in out
+
+
+def test_a_report_scored_on_five_days_counts_once():
+    nov = [{**_row(0, exit_=110.0 - i), "date": f"2026-11-0{2 + i}"} for i in range(5)]
+    card = we.scorecard(nov + [{**_row(0, exit_=90.0), "date": "2027-02-02"}, {**_row(0), "date": "2026-11-03", "symbol": "Y"}])
+    ml, once = card["by_component"]["ml"], card["by_component"]["ml, once per report"]
+    assert ml["graded"] == 7 and (once["graded"], once["correct"]) == (3, 2)    # X twice, a quarter apart, and Y
+    assert once["mean_return_pct"] == 0.33                                      # +10 (the first day), -10, +1
+    assert "| ml, once per report | 3 | 66.7% |" in we.render(card, "ok")
+
+
+def test_strong_calls_that_were_never_bought_are_named(monkeypatch, tmp_path):
+    def c(symbol, days_ago=7, p=0.6, comp="ml"): return {**_row(days_ago, comp=comp), "symbol": symbol, "conviction": p}
+    f = tmp_path / "p.jsonl"
+    f.write_text("".join(json.dumps(r) + "\n" for r in [
+        c("BOUGHT"), c("REFUSED"), c("REFUSED", 8), c("NOFILL"), c("WEAK", p=0.54), c("FRESH", 0), c("OLD", 40), c("AI", comp="llm")]))
+    monkeypatch.setattr(we, "PRED", f)
+    soon = (date.today() - timedelta(days=7)).isoformat()
+    out = _paper(monkeypatch, tmp_path, [_trade(1, 1, symbol="BOUGHT", signal_date=soon), _trade(1, 1, symbol="NOFILL", signal_date=soon, status="not_filled")])
+    assert "Strong calls in the last 30 days: 3 stocks, 1 bought. Not bought: NOFILL, REFUSED." in out
+    assert "3 stocks, 0 bought" in _paper(monkeypatch, tmp_path, [])            # no trade at all: that is when it matters most
 
 
 def test_the_report_needs_no_installed_packages():

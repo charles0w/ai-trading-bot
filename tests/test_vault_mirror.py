@@ -80,7 +80,7 @@ class TestGapCallout:
 
 def test_weekly_note_does_not_round_the_hit_rate_twice(tmp_path, monkeypatch):
     m = _load_mirror()
-    rows = [{"date": "2027-02-01", "status": "graded", "correct": i < 130, "meta": {"component": "ml"}} for i in range(230)]
+    rows = [{"date": "2027-02-01", "status": "graded", "correct": i < 130, "symbol": "X", "meta": {"component": "ml"}} for i in range(230)]
     monkeypatch.setattr(m, "load_predictions", lambda: rows)
     m._weekly(tmp_path, "2027-02-15")
     assert "| ml | 230 | 56.5% |" in next(tmp_path.glob("ai-memory/fleet/*.md")).read_text(encoding="utf-8")

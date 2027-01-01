@@ -11,10 +11,12 @@ The broker is hard-wired to Alpaca's paper account. There is no live mode here.
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
+from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -24,8 +26,9 @@ try:
 except Exception:
     pass
 
+from atb.chain_snapshots import DEFAULT_PATH as SNAPSHOTS
 from atb.eval.predictions import PredictionLog
-from atb.paper import LEDGER, LIVE, PaperTrader, TradeLog, WouldTrade, summarize
+from atb.paper import LEDGER, LIVE, PaperTrader, TradeLog, WouldTrade, sessions_since, summarize
 from trader_core.broker.alpaca_client import AlpacaBroker
 from trader_core.execution.intent import LONG_CALL, TradeIntent
 from trader_core.execution.resolver import resolve_contract
@@ -54,6 +57,16 @@ def holdings(broker, trades: list[dict]) -> str:
     ours = {t["occ_symbol"] for t in trades if t["status"] in LIVE}
     return ", ".join(f"{p.quantity} x {p.occ_symbol}" + ("" if p.occ_symbol in ours else " (not managed by the bot)")
                      for p in broker.list_positions()) or "none"
+
+
+def daily_run_is_missing(today: date) -> str | None:
+    """GitHub sometimes never starts a job, and a job that never started cannot turn red. The daily run
+    saves prices every session, so old prices mean it is gone, and with it every new trade."""
+    path = Path(SNAPSHOTS)
+    newest = max((json.loads(x)["date"] for x in path.read_text().splitlines() if x.strip()), default=None) if path.exists() else None
+    if newest and sessions_since(date.fromisoformat(newest), today) > 2:        # 1 is normal, 2 is one missed day
+        return f"daily-run has saved nothing since {newest}, so there are no new calls to trade. Start it by hand"
+    return None
 
 
 def check(broker) -> None:
@@ -118,6 +131,7 @@ def main() -> None:
     except Exception as e:              # still print the summary and a readable error
         trader.errors.append(f"pass stopped early: {type(e).__name__}: {str(e)[:160]}")
     trader.note_prices()                # after the orders, whatever happened to them
+    trader.errors += filter(None, [daily_run_is_missing(trader.today)])
     try:
         print("positions in the account:", holdings(broker, trader.trades))
     except Exception as e:              # only information: it must not turn a good pass red
