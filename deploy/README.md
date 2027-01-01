@@ -71,6 +71,11 @@ closes what should be closed, then opens new trades.
 - **"Not managed by the bot":** every pass lists what the account holds, shares included. Anything with this
   label is not in the bot's records. It never sells it, and leaves that stock alone until you close it by hand.
 
+## Tests
+
+`.github/workflows/tests.yml` runs all tests on every pull request. Green check: safe to merge as far as the
+tests can tell. Red cross: open "Details", read the last lines, and do not merge yet.
+
 ## Updating packages
 
 `requirements.txt` holds the exact version of every package the workflows install. Nothing changes until

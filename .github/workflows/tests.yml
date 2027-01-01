@@ -1,0 +1,32 @@
+# Runs the tests on every pull request, and on main when code changes. A red cross on a pull request
+# means: do not merge yet. Needs no secrets: the tests use stand-ins for Alpaca and the market data.
+
+name: tests
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    paths-ignore: ["data/*.jsonl", "evals/**", "**.md"]      # what the bot itself saves, up to every hour
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      # The whole list, so a version that cannot be installed shows up here and not in tomorrow's run.
+      - name: Install dependencies
+        run: pip install --quiet -r requirements.txt
+
+      - name: Run the tests
+        run: python -m pytest -q -rs
