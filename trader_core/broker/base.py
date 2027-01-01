@@ -4,7 +4,8 @@ from __future__ import annotations
 
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from typing import NamedTuple
 
 
 @dataclass
@@ -43,6 +44,15 @@ class OrderResult:
     symbol: str | None = None
     client_order_id: str | None = None
     replaced_by: str | None = None
+    side: str | None = None                 # "buy" | "sell"
+    submitted_at: datetime | None = None
+    filled_at: datetime | None = None       # empty if only a part filled before the order ended
+
+
+class DailyBar(NamedTuple):
+    day: date
+    open: float
+    close: float
 
 
 @dataclass
@@ -115,5 +125,13 @@ class Broker(ABC):
     def find_order_by_client_id(self, client_order_id: str) -> OrderResult | None:
         raise NotImplementedError
 
-    def recent_orders(self, prefix: str, since) -> list[OrderResult]:
+    def recent_orders(self, prefix: str, since, symbol: str | None = None) -> list[OrderResult]:
+        raise NotImplementedError
+
+    # --- used by atb/dip.py: shares, not options ---------------------------
+
+    def daily_bars(self, symbol: str, start: datetime) -> list[DailyBar]:
+        raise NotImplementedError
+
+    def place_share_order(self, symbol: str, side: str, quantity: int, client_order_id: str) -> OrderResult:
         raise NotImplementedError

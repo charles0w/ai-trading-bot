@@ -15,11 +15,12 @@ Notes:
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from typing import TYPE_CHECKING
+from zoneinfo import ZoneInfo
 
-from .base import Broker, OptionContract, OrderResult, PositionSnapshot
+from .base import Broker, DailyBar, OptionContract, OrderResult, PositionSnapshot
 
 if TYPE_CHECKING:
     from alpaca.trading.client import TradingClient  # noqa: F401
@@ -178,17 +179,38 @@ class AlpacaBroker(Broker):
     def market_is_open(self) -> bool:
         return bool(self._trading.get_clock().is_open)      # knows holidays and half days
 
+    def _stocks(self):
+        if self._stock_data is None:
+            from alpaca.data.historical.stock import StockHistoricalDataClient
+            self._stock_data = _impatient(StockHistoricalDataClient(*self._keys))
+        return self._stock_data
+
     def underlying_price(self, symbol: str) -> float | None:
         try:
-            from alpaca.data.historical.stock import StockHistoricalDataClient
             from alpaca.data.requests import StockLatestTradeRequest
-            if self._stock_data is None:
-                self._stock_data = _impatient(StockHistoricalDataClient(*self._keys))
-            t = self._stock_data.get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=[symbol]))
+            t = self._stocks().get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=[symbol]))
             return float(t[symbol].price)
         except Exception:
             log.exception("underlying_price failed for %s", symbol)
             return None
+
+    def daily_bars(self, symbol: str, start: datetime) -> list[DailyBar]:
+        """Opens and closes per session, oldest first, adjusted for splits but not for dividends. While the
+        market is open the last bar is today's, and its close is only the price of a moment ago.
+        A failed request is raised."""
+        from alpaca.data.enums import Adjustment, DataFeed
+        from alpaca.data.requests import StockBarsRequest
+        from alpaca.data.timeframe import TimeFrame
+        req = StockBarsRequest(
+            symbol_or_symbols=[symbol], timeframe=TimeFrame.Day, start=start, adjustment=Adjustment.SPLIT,
+            # SIP = all exchanges together, so these are the official opens and closes. IEX, the other free
+            # feed, is one small exchange, and its last trade can be minutes old and cents away.
+            # A free account is refused SIP prices of the last 15 minutes, so ask for what is older.
+            feed=DataFeed.SIP, end=datetime.now(timezone.utc) - timedelta(minutes=16),
+        )
+        bars = self._stocks().get_stock_bars(req).data.get(symbol, [])
+        new_york = ZoneInfo("America/New_York")                 # a daily bar is stamped midnight there
+        return [DailyBar(b.timestamp.astimezone(new_york).date(), float(b.open), float(b.close)) for b in bars]
 
     # --- orders ---------------------------------------------------------
 
@@ -239,6 +261,15 @@ class AlpacaBroker(Broker):
 
         return self._order_result(self._trading.submit_order(req))
 
+    def place_share_order(self, symbol: str, side: str, quantity: int, client_order_id: str) -> OrderResult:
+        """A market order for whole shares, good for today. Nothing here stops a sale of more than we hold:
+        position_intent is for options only, so the caller has to check."""
+        from alpaca.trading.enums import OrderSide, TimeInForce
+        from alpaca.trading.requests import MarketOrderRequest
+        return self._order_result(self._trading.submit_order(MarketOrderRequest(
+            symbol=symbol, qty=quantity, side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
+            time_in_force=TimeInForce.DAY, client_order_id=client_order_id)))
+
     @staticmethod
     def _order_result(order) -> OrderResult:
         return OrderResult(
@@ -249,12 +280,15 @@ class AlpacaBroker(Broker):
             raw={"status": str(order.status)},
             symbol=getattr(order, "symbol", None), client_order_id=getattr(order, "client_order_id", None),
             replaced_by=str(order.replaced_by) if getattr(order, "replaced_by", None) else None,
+            side=_status(order.side) if getattr(order, "side", None) else None,
+            submitted_at=getattr(order, "submitted_at", None), filled_at=getattr(order, "filled_at", None),
         )
 
-    def recent_orders(self, prefix: str, since) -> list[OrderResult]:
+    def recent_orders(self, prefix: str, since, symbol: str | None = None) -> list[OrderResult]:
         from alpaca.trading.enums import QueryOrderStatus
         from alpaca.trading.requests import GetOrdersRequest
-        found = self._trading.get_orders(GetOrdersRequest(status=QueryOrderStatus.ALL, after=since, limit=500))
+        found = self._trading.get_orders(GetOrdersRequest(
+            status=QueryOrderStatus.ALL, after=since, limit=500, symbols=[symbol] if symbol else None))
         return [self._order_result(o) for o in found if (o.client_order_id or "").startswith(prefix)]
 
     def get_order(self, broker_order_id: str) -> OrderResult:

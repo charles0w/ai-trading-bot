@@ -34,6 +34,34 @@ C:\Users\charl\Desktop\obi-secondbrain\market-research\options\
   2026-04-26.md        — daily reviews of best-performing options
 ```
 
+## Second paper test: SPY dips
+
+Separate from the option trades. One rule, on SPY shares, about $10,000 per trade, on the same Alpaca paper account.
+
+- **What:** buy when SPY has just fallen for a day or two in a rising market, and sell on the bounce. Exactly: buy in
+  the session after the 2-day RSI closes below 10 with the price above its 200-day average. Sell in the session after
+  a close above the 5-day average. (RSI compares recent rises with recent falls. 0 means only falls.)
+- **How:** `atb/dip.py`, run by the hourly `paper-trade` job once the option trades are done and saved. If it fails,
+  they stay as they are. Two things are shared: a dip trade ties up about $10,000 of the account's money, and while
+  it holds SPY the option trader buys no SPY option. Its records are in `data/dip_trades.jsonl`. If it did not buy in
+  the right session (no pass ran, buying was paused, or the broker refused), the signal is written down as missed
+  and not joined late.
+- **Why:** of six popular rules for when to hold the market, this was the only one that passed our test. In 2009-2026,
+  after it was published, it earned 0.24% per trade more than a normal stretch of the same length.
+- **How little it proves:** that is t = 1.8, so luck is not ruled out. It did better before 2009, in the years it was
+  designed on. It makes about nine trades a year and is in the market 11% of the time, so at this size the extra is
+  about $200 a year. An edge this small needs about 180 trades, some 20 years, to stand out from luck. Until then
+  the test shows whether the bot trades the rule correctly, and what starting late costs.
+- **Where to look:** the weekly report. It shows our average result, what the rule made at the official opens (so we
+  see what starting late costs), and what a normal stretch of the same length makes.
+- **Stop it and let it finish:** commit `data/paused.flag` (`git add -f`). That stops new buys, here and for options,
+  and still sells.
+- **Off switch:** repo Settings → Variables → `ATB_DIP` = `off`. It then does nothing at all, so it does not sell
+  either. If it has an open trade at that moment, every run says so.
+- **If you sell its shares by hand:** also set `"status"` to `"closed"` in that trade's line of
+  `data/dip_trades.jsonl`. Do not delete the line: the bot would find its old buy at the broker again. If you forget
+  and the account holds other SPY shares, the bot sells none of them and turns red until the line is changed.
+
 ## Stack (planned)
 
 - Python 3.12

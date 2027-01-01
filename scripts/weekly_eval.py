@@ -32,6 +32,7 @@ from atb.eval.grading import directional_return_pct  # noqa: E402
 PRED = REPO / "data" / "predictions.jsonl"
 SNAPS = REPO / "data" / "chain_snapshots.jsonl"
 TRADES = REPO / "data" / "paper_trades.jsonl"
+DIPS = REPO / "data" / "dip_trades.jsonl"
 OUT_DIR = REPO / "evals"
 MODEL = "claude-sonnet-4-6"
 STALL_DAYS = 25     # longest normal gap between earnings waves since 2023 was 23 days
@@ -237,6 +238,26 @@ def in_shares(trades: list[dict]) -> str:
             + note + left_out)
 
 
+def dip_section() -> str:
+    """The second paper test, on SPY shares (atb/dip.py), in one paragraph."""
+    from atb.dip import USUAL_DAY_PCT
+    from atb.paper import LIVE, sessions_since
+    rows, day = _rows(DIPS), lambda when: date.fromisoformat(when[:10])
+    closed = [r for r in rows if r["status"] == "closed"]
+    done = [r for r in closed if r.get("result_pct") is not None and r.get("rule_pct") is not None]
+    missed, unfilled, live = (sum(r["status"] in s for r in rows) for s in (["missed"], ["not_filled"], LIVE))
+    out = f"\n\n### SPY dip test\n\n{len(closed)} trades closed, {missed} missed, {unfilled} not filled, {live} open."
+    if done:
+        ours, at_opens, usual = (statistics.mean(x) for x in zip(*(
+            (r["result_pct"], r["rule_pct"], USUAL_DAY_PCT * sessions_since(day(r["entry_at"]), day(r["exit_at"]))) for r in done)))
+        out += (f" Average per trade: {ours:+.2f}% for us, {at_opens:+.2f}% for the rule at the official opens, "
+                f"{usual:+.2f}% for a normal stretch of the same length.")
+        if len(done) < len(closed):
+            out += f" {len(closed) - len(done)} closed trade(s) left out: a price is missing or not known yet."
+    return out + (" An edge as small as the one since 2009 (0.24% per trade) needs about 180 trades, some 20 years, to stand out "
+                  "from luck. Until then this shows whether the bot trades the rule correctly, and what starting late costs.")
+
+
 def stall_warning(card: dict) -> str:
     """Computed, not narrated: the LLM that writes the verdict is itself a thing that dies."""
     d = card.get("days_since_newest_entry")
@@ -337,7 +358,7 @@ which is nearly the same bet, so judge the model on "once per report".{margin}
 
 ## Paper trades
 
-{paper_section()}
+{paper_section()}{dip_section()}
 """
 
 

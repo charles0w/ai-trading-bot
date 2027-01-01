@@ -76,6 +76,9 @@ closes what should be closed, then opens new trades.
 - **"daily-run has saved nothing since ...":** the daily job did not run, or failed, two sessions in a row.
   Actions → daily-run. If the last run is red, open it and read the error. If not, press Run workflow.
   Without it there are no new calls to trade.
+- **SPY dip test:** the same job then runs a second, separate test on SPY shares. `ATB_DIP` = `off` stops it.
+  What it is, what it can show, and what to do after selling its shares by hand: "Second paper test" in the main
+  [README](../README.md).
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
 - **"Not managed by the bot":** the check, and every pass while the market is open, lists what the account
   holds, shares included. Anything with this label is not in the bot's records. It never sells it, and leaves
