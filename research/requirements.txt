@@ -1,0 +1,12 @@
+# For real-options.yml: exact versions, all of them. Without alpaca-py on purpose: that package can place orders.
+numpy==2.6.0
+pandas==3.1.2
+requests==2.34.2
+
+# Pulled in by the packages above.
+certifi==2026.11.20
+charset-normalizer==3.5.3
+idna==3.22
+python-dateutil==4.0.0
+tzdata==2026.6
+urllib3==2.8.1
