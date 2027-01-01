@@ -179,8 +179,8 @@ def render(card: dict, verdict: str) -> str:
         for c, b in sorted(card["by_conviction"].items())
     ) or "| — | 0 | 0 | — |"
     comp_rows = "\n".join(
-        f"| {c} | {b['graded']} | {b['hit_rate']:.0%} | "
-        f"{(f'{b['always_up_hit_rate']:.0%}' if b['always_up_hit_rate'] is not None else '—')} | "
+        f"| {c} | {b['graded']} | {b['hit_rate']:.1%} | "
+        f"{(f'{b['always_up_hit_rate']:.1%}' if b['always_up_hit_rate'] is not None else '—')} | "
         f"{(f'{b['mean_return_pct']:+.2f}%' if b['mean_return_pct'] is not None else '—')} |"
         for c, b in sorted(card["by_component"].items())
     ) or "| — | 0 | — | — | — |"

@@ -30,6 +30,12 @@ def test_always_up_baseline_exposes_a_model_that_only_says_up():
     assert ml["hit_rate"] == ml["always_up_hit_rate"] == 0.667
 
 
+def test_hit_rate_is_not_rounded_twice():
+    """130 of 230 is 56.52%. Rounded to 0.565 and then to whole percents it was printed as 56%."""
+    doc = we.render(we.scorecard([_row(3)] * 130 + [_row(3, exit_=99.0)] * 100), "ok")
+    assert "| ml | 230 | 56.5% | 56.5% |" in doc
+
+
 def test_down_calls_do_not_inflate_the_baseline():
     ml = we.scorecard([_row(3, direction="down", exit_=99.0)])["by_component"]["ml"]
     assert ml["hit_rate"] == 1.0 and ml["always_up_hit_rate"] == 0.0

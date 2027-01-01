@@ -166,7 +166,7 @@ def _weekly(vault: Path, today: str) -> None:
     hit = f"{card['hit_rate']:.1%}" if card["hit_rate"] is not None else "—"
     mean = f"{card['mean_return_pct']:+.2f}%" if card["mean_return_pct"] is not None else "—"
     comp_rows = "\n".join(
-        f"| {c} | {b['graded']} | {b['hit_rate']:.0%} | "
+        f"| {c} | {b['graded']} | {b['hit_rate']:.1%} | "
         f"{(f'{b['mean_return_pct']:+.2f}%' if b['mean_return_pct'] is not None else '—')} |"
         for c, b in sorted(card["by_component"].items())
     ) or "| — | 0 | — | — |"
