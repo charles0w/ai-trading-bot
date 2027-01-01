@@ -1,0 +1,71 @@
+# Buyback log: writes down every new share buyback and measures it 60 sessions later. No orders, no
+# trading account; the Alpaca keys are used for prices only. What and why: docs/buybacks.md.
+# Stop it: Actions tab -> buyback-log -> "..." -> Disable workflow. Nothing else depends on it.
+#
+# Five times a night, because nearly all new filings come with the source's update at about 07:14 UTC, and we want
+# to see them before the market opens (13:30 or 14:30 UTC). GitHub starts jobs late, by 6 to 7 hours at the end of
+# 2026 and by up to 22 at worst, so nobody knows which slot lands in between. A run with nothing new takes seconds.
+# A late or missed run loses nothing: the next one catches up and writes down the later entry.
+
+name: buyback-log
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "47 1,4,7,10,12 * * 2-6"
+
+permissions:
+  contents: write
+
+# One pass at a time, or an announcement could be written down twice.
+concurrency:
+  group: buyback-log
+  cancel-in-progress: false
+
+jobs:
+  log:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+    steps:
+      # The newest log, not the one of the commit that started us.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --quiet -c requirements.txt alpaca-py pyarrow
+
+      # Does nothing except in January, when last year's ranking of stocks is replaced (480 MB, a few minutes).
+      - name: This year's list of stocks
+        run: python scripts/buyback_log.py --universe
+
+      - name: One pass
+        if: ${{ !cancelled() }}
+        run: python scripts/buyback_log.py
+
+      # Even if the pass was red: what it wrote down before the problem must be kept.
+      - name: Commit the log
+        if: always()
+        run: |
+          git config user.name "atb-paper-bot"
+          git config user.email "actions@users.noreply.github.com"
+          for f in data/buybacks.jsonl data/buyback_memory.jsonl data/buyback_universe.txt evals/buybacks.md; do
+            [ -f "$f" ] && git add -f "$f"
+          done
+          git diff --cached --quiet && { echo "nothing new to save"; exit 0; }
+          git commit -m "buyback-log: $(date -u '+%Y-%m-%d %H:%M') UTC"
+          # The step runs with `bash -e`: a failed pull must not end the loop.
+          for i in 1 2 3 4 5; do
+            git push origin main && exit 0
+            sleep $((i * 5))
+            git pull --rebase origin main || git rebase --abort || true
+          done
+          echo "::error::Could not save the buyback log."
+          exit 1
