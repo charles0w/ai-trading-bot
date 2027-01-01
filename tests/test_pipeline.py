@@ -103,3 +103,28 @@ def test_pipeline_same_day_rerun_is_idempotent(tmp_path):
                    analyst=_agree_analyst(), broker=FakeBroker(), store=store,
                    predlog=predlog, asof=ASOF, now_pt=NOW_PT, execute=False)
     assert len(predlog.load()) == 3   # ml + llm + combined, no duplicates
+
+
+def _dead_analyst():
+    def boom(prompt):
+        raise RuntimeError("401 invalid x-api-key")
+    return LLMAnalyst(boom)
+
+
+def test_llm_outage_still_logs_the_ml_prediction(tmp_path):
+    # Regression: Sept-Dec 2026, a dead Anthropic key silenced BOTH layers.
+    predlog = PredictionLog(tmp_path / "p.jsonl")
+    d = run_symbol("NVDA", provider=_Provider(), signal=PeadHeuristicModel(),
+                   analyst=_dead_analyst(), broker=FakeBroker(), store=SQLiteStore(":memory:"),
+                   predlog=predlog, asof=ASOF, now_pt=NOW_PT, execute=False)
+    assert set(_by_component(predlog)) == {"ml"}
+    assert d.reason == "llm_unavailable" and "401" in d.extra["llm_error"]
+
+
+def test_llm_outage_can_never_open_a_position(tmp_path):
+    store = SQLiteStore(":memory:")
+    d = run_symbol("NVDA", provider=_Provider(), signal=PeadHeuristicModel(),
+                   analyst=_dead_analyst(), broker=FakeBroker(fill_sequence=("filled",)),
+                   store=store, predlog=PredictionLog(tmp_path / "p.jsonl"),
+                   asof=ASOF, now_pt=NOW_PT, execute=True)
+    assert d.decision == "no_trade" and store.open_positions() == []

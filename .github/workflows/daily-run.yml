@@ -6,11 +6,11 @@
 # Windows, weekly eval) reads one canonical history via git.
 #
 # SETUP (one-time, from any machine with gh auth):
-#   1. Add the four secrets (values from your local .env — run these yourself):
+#   1. Add the secrets (values from your local .env — run these yourself):
 #        gh secret set ALPACA_API_KEY
 #        gh secret set ALPACA_SECRET_KEY
 #        gh secret set FINNHUB_API_KEY
-#        gh secret set ANTHROPIC_API_KEY
+#        gh secret set ANTHROPIC_API_KEY   (only if the AI analyst is on, see below)
 #      (each prompts for the value; paste from .env)
 #   2. Test manually: Actions tab -> "daily-run" -> Run workflow.
 #   3. When a few dry runs look right, uncomment the `schedule:` block below.
@@ -47,6 +47,9 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CEOS_REPORT_SECRET: ${{ secrets.CEOS_REPORT_SECRET }}
       ATB_EXECUTE: ${{ vars.ATB_EXECUTE || '0' }}
+      # off = ML only: no AI key, no cost, predictions logged and graded, no trades.
+      # Turn the analyst on with: repo Settings -> Variables -> ATB_ANALYST = anthropic
+      ATB_ANALYST: ${{ vars.ATB_ANALYST || 'off' }}
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
@@ -132,3 +135,10 @@ jobs:
       # this went unnoticed before 2026-08-13.
       - name: Report to ceos-enterprise dashboard
         run: python scripts/report.py
+
+      # Runs even if the dashboard report above failed, so the two problems never hide each other.
+      - name: Fail if the LLM analyst was down
+        if: always() && env.LLM_DOWN == '1'
+        run: |
+          echo "::error::The LLM analyst failed on this run. ML calls and snapshots were saved. Check ANTHROPIC_API_KEY."
+          exit 1

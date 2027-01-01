@@ -87,6 +87,16 @@ def parse_thesis(raw: str) -> Thesis:
                   rationale=str(obj.get("rationale", "")), raw=raw)
 
 
+class NoAnalyst:
+    """Stand-in when the AI layer is switched off (ATB_ANALYST=off, the default).
+
+    Always flat, so it is never logged as a call and can never agree with the ML signal:
+    the bot keeps logging and grading ML predictions but places no trades."""
+
+    def analyze(self, fv: FeatureVector) -> Thesis:
+        return Thesis("flat", 0.0, "", meta={"off": True})
+
+
 class LLMAnalyst:
     def __init__(self, complete: Callable[[str], str], *, model: str = DEFAULT_MODEL):
         self._complete = complete
