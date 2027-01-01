@@ -3,8 +3,6 @@ from __future__ import annotations
 
 import json
 import sys
-import threading
-import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -442,28 +440,13 @@ def test_prices_are_looked_up_only_after_every_order_is_sent_and_saved(world):
     assert [s[0] for s in world.ex.sent] == ["buy", "sell", "buy"] and seen == [(3, ["closed", "open"])]
 
 
-@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
-@pytest.mark.parametrize("trouble", ["none", "raises", "hangs"])
-def test_a_price_lookup_that_fails_or_hangs_costs_only_the_price(script, trouble, monkeypatch):
+def test_a_price_lookup_that_fails_costs_only_the_price(script):
     mod, ex, _, mp = script
-    release = threading.Event()
-
-    def price(s):
-        if not ex.sent:                                                         # picking the strike, as before
-            return 200.0
-        if trouble == "raises":
-            raise ConnectionError("403")
-        if trouble == "hangs":
-            release.wait(5)
-    ex.underlying_price = price
-    mp.setattr("atb.paper.PRICE_WAIT_S", 0.05)
+    ex.underlying_price = lambda s: None if ex.sent else 200.0                  # works for picking the strike, then fails
     mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
-    start = time.monotonic()
     mod.main()                                                                  # a red run would raise SystemExit
     ex.bid, ex.ask = 7.9, 8.1
     mod.main()
-    release.set()
-    assert time.monotonic() - start < 4
     t = TradeLog("data/paper_trades.jsonl").load()[0]
     assert [s[0] for s in ex.sent] == ["buy", "sell"] and (t["status"], t["pnl_usd"]) == ("closed", 290.0)
     assert (t["spy_at_entry"], t["spot_at_exit"], t["spy_at_exit"]) == (None, None, None)
@@ -637,6 +620,16 @@ def test_account_limits_bind(world):
     go([], MON + timedelta(hours=1))                                            # a $170 loss today
     go([call("AMD")], MON + timedelta(hours=2), daily_loss_kill_switch_usd=-100)
     assert len(world.ex.sent) == 2 and "daily_loss_breach" in world.out[-1]
+
+
+def test_a_loss_being_sold_right_now_already_counts_against_the_daily_limit(world):
+    from trader_core.config import Config
+    world.go([call()])
+    c = Config()
+    c.trading_account.daily_loss_kill_switch_usd = -100
+    world.ex.bid, world.ex.ask = 3.3, 3.5                                       # $170 down: this pass sells it
+    PaperTrader(world.ex, world.log, mode="ml", now=MON + timedelta(hours=1), say=world.out.append, cfg=c).run([call("MSFT")])
+    assert [s[0] for s in world.ex.sent] == ["buy", "sell"] and "daily_loss_breach" in str(world.out)
 
 
 def test_class_shares_and_split_symbols_map_to_their_stock():

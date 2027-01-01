@@ -19,7 +19,6 @@ import os
 import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from threading import Thread
 
 from trader_core.config import Config
 from trader_core.execution.exit_manager import ExitManager
@@ -33,7 +32,6 @@ MIN_ML_PROBABILITY = 0.55        # same bar the two-signal rule uses (signal/int
 COOLDOWN_DAYS = 45               # one trade per stock per earnings report
 CLOSE_BEFORE_EXPIRY_DAYS = 5
 MAX_EXIT_SPREAD = 0.25           # wider than this, a midpoint says little about what we would get
-PRICE_WAIT_S = 60                # alpaca-py has no timeout of its own
 LIVE = ("entering", "open", "exiting")
 DEAD_ORDER = ("canceled", "expired", "rejected", "done_for_day")
 
@@ -299,7 +297,10 @@ class PaperTrader:
             return "open interest unknown"
         live = [t for t in self.trades if t["status"] in LIVE]
         exposure = sum((t.get("entry_price") or t["limit_price"]) * 100 * t["qty"] for t in live)
+        # What closed today, plus what this pass has just sent to be sold at a loss: that is not booked yet.
         today_pnl = sum(t.get("pnl_usd") or 0 for t in self.trades if (t.get("closed_at") or "")[:10] == self._stamp()[:10])
+        today_pnl += sum(min(0.0, t["last_bid"] - t["entry_price"]) * 100 * t["qty"]
+                         for t in live if t["status"] == "exiting" and "last_bid" in t)
         ok, why = approve(
             state=RiskState(daily_realized_pnl_usd=today_pnl), now_pt=self.now.astimezone(PT),
             open_position_count=len(live), open_exposure_usd=exposure,
@@ -368,25 +369,18 @@ class PaperTrader:
 
     def note_prices(self) -> None:
         """SPY's price for trades opened in this pass, the stock's and SPY's for trades closed in it.
-        Call it last: every order is sent and saved by then, so a lookup that fails or hangs leaves a
-        gap in the report and nothing else. Gaps are not filled later, when the price would be wrong.
+        Call it last: every order is sent and saved by then, so a lookup that fails leaves a gap in
+        the report and nothing else. Gaps are not filled later, when the price would be wrong.
         A close with no known result gets none: after a stock split the price would look like a crash."""
         opened = [t for t in self.trades if t["submitted_at"] == self._stamp()]
         closed = [t for t in self.trades if t.get("closed_at") == self._stamp() and t.get("pnl_usd") is not None]
         if not opened and not closed:
             return
-        got: dict[str, float | None] = {}
-
-        def look() -> None:
-            for symbol in ["SPY", *(t["symbol"] for t in closed)]:
-                got[symbol] = self.broker.underlying_price(symbol)
-        worker = Thread(target=look, daemon=True)        # so a hung lookup can be left behind
-        worker.start()
-        worker.join(PRICE_WAIT_S)
+        spy = self.broker.underlying_price("SPY")       # None if the lookup fails
         for t in opened:
-            t["spy_at_entry"] = got.get("SPY")
+            t["spy_at_entry"] = spy
         for t in closed:
-            t.update(spot_at_exit=got.get(t["symbol"]), spy_at_exit=got.get("SPY"))
+            t.update(spot_at_exit=self.broker.underlying_price(t["symbol"]), spy_at_exit=spy)
         self.log.save(self.trades)
 
 

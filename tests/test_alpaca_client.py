@@ -1,13 +1,16 @@
 """AlpacaBroker against alpaca-py's real classes, with the network replaced."""
 from __future__ import annotations
 
+import socket
 from datetime import date, datetime, timezone
+from functools import partial
 from types import SimpleNamespace as NS
 
 import pytest
 
 pytest.importorskip("alpaca")
 from alpaca.common.exceptions import APIError  # noqa: E402
+from alpaca.data.historical.stock import StockHistoricalDataClient  # noqa: E402
 from alpaca.trading.enums import OrderSide, OrderStatus, PositionIntent  # noqa: E402
 
 from trader_core.broker.alpaca_client import AlpacaBroker  # noqa: E402
@@ -97,3 +100,19 @@ def test_what_counts_as_a_standard_contract():
     ok = lambda root, size, stock: _standard(NS(root_symbol=root, size=size), stock)  # noqa: E731
     assert ok("AAPL", "100", "AAPL") and ok("BRKB", "100", "BRK.B")
     assert not ok("AAPL1", "100", "AAPL") and not ok("AAPL", "40", "AAPL")
+
+
+def test_a_server_that_never_answers_is_given_up_on(monkeypatch):
+    """alpaca-py itself would wait forever. All three clients must stop, and an order must not look rejected."""
+    import requests
+    monkeypatch.setattr("trader_core.broker.alpaca_client.TIMEOUT_S", 0.1)
+    with socket.create_server(("127.0.0.1", 0)) as server:                      # accepts calls, never replies
+        url = f"http://127.0.0.1:{server.getsockname()[1]}"
+        b = AlpacaBroker("k", "s", paper=True)
+        b._trading._base_url = b._option_data._base_url = url
+        for ask in (lambda: b.place_order(OCC, "buy", 1, "limit", 5.0), b.list_positions, lambda: b.get_option_quote("X")):
+            with pytest.raises(requests.exceptions.ReadTimeout):
+                ask()
+        monkeypatch.setattr("alpaca.data.historical.stock.StockHistoricalDataClient",
+                            partial(StockHistoricalDataClient, url_override=url))
+        assert b.underlying_price("SPY") is None

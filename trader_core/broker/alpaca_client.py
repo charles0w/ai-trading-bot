@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime
+from functools import partial
 from typing import TYPE_CHECKING
 
 from .base import Broker, OptionContract, OrderResult, PositionSnapshot
@@ -47,6 +48,16 @@ def _standard(c, underlying: str) -> bool:
             and str(getattr(c, "size", None) or "100") == "100")
 
 
+TIMEOUT_S = 30
+
+
+def _impatient(client):
+    """alpaca-py waits forever for a server that accepts a call and never answers. An order whose
+    answer we gave up on is looked up by our own id on the next pass, like any lost reply."""
+    client._session.request = partial(client._session.request, timeout=TIMEOUT_S)
+    return client
+
+
 class AlpacaBroker(Broker):
     name = "alpaca_paper"
 
@@ -60,8 +71,8 @@ class AlpacaBroker(Broker):
                 "alpaca-py is not installed. `pip install alpaca-py`"
             ) from e
 
-        self._trading = TradingClient(api_key, api_secret, paper=paper)
-        self._option_data = OptionHistoricalDataClient(api_key, api_secret)
+        self._trading = _impatient(TradingClient(api_key, api_secret, paper=paper))
+        self._option_data = _impatient(OptionHistoricalDataClient(api_key, api_secret))
         self._GetOptionContractsRequest = GetOptionContractsRequest
         self._keys, self._stock_data = (api_key, api_secret), None
 
@@ -172,7 +183,7 @@ class AlpacaBroker(Broker):
             from alpaca.data.historical.stock import StockHistoricalDataClient
             from alpaca.data.requests import StockLatestTradeRequest
             if self._stock_data is None:
-                self._stock_data = StockHistoricalDataClient(*self._keys)
+                self._stock_data = _impatient(StockHistoricalDataClient(*self._keys))
             t = self._stock_data.get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=[symbol]))
             return float(t[symbol].price)
         except Exception:
