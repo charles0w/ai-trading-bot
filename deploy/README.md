@@ -1,7 +1,7 @@
 # Daily automation (launchd)
 
 Runs the bot every market weekday at 07:30 PT: grade matured predictions → scan
-recent reporters → run the brain over the universe. **Dry run by default.**
+recent reporters → run the brain over the universe. **It never places orders.**
 
 ## Install
 
@@ -13,9 +13,9 @@ launchctl start com.charles.atb-daily          # run once now to test
 tail -f logs/daily.log                          # watch output
 ```
 
-To go live (place paper orders unattended), edit the plist's `ATB_EXECUTE` to
-`1`, then `launchctl unload` + `launchctl load` it again. Keep it `0` until a few
-days of dry-run output look right.
+This job only makes and grades predictions. Paper orders come from one place, the
+`paper-trade` workflow on GitHub (see below). If this Mac already runs the job, `git pull`
+first: the old script could place orders that nothing would sell.
 
 ## Heads-up (same TCC gotcha as eod-recap)
 
@@ -35,12 +35,31 @@ rm ~/Library/LaunchAgents/com.charles.atb-daily.plist
 
 1. `grade.py` — grade predictions whose horizon elapsed; update the scorecard.
 2. `scan.py` — list liquid names that just reported (PEAD candidates).
-3. `run_once.py` — features → signal → AI analyst → intersection → resolve →
-   risk → size → (paper) execute → log prediction, per symbol.
+3. `run_once.py` — features → signal → AI analyst → intersection → log prediction,
+   per symbol.
 
-The AI analyst is **off by default**: ML predictions are logged and graded, no AI key
-is needed, and no trades are placed, because a trade needs both layers to agree. Set
-`ATB_ANALYST=anthropic` (a repo Variable on GitHub, or in `.env`) to turn it on.
+The AI analyst is **off by default**: ML predictions are logged and graded, and no AI
+key is needed. Set `ATB_ANALYST=anthropic` (a repo Variable on GitHub, or in `.env`) to
+turn it on.
 
-Everything appends to `logs/daily.log`; orders/positions go to `data/atb.db`,
-predictions to `data/predictions.jsonl`.
+Everything appends to `logs/daily.log`; predictions go to `data/predictions.jsonl`.
+
+## Paper trading (GitHub: `.github/workflows/paper-trade.yml`)
+
+Runs every hour against the Alpaca **paper** account. Each pass records fills,
+closes what should be closed, then opens new trades.
+
+- **On/off:** repo Settings → Variables → `ATB_EXECUTE` = `1`. Anything else is a dry run,
+  which also stops **selling**. To wind down, use the pause flag and leave this at `1` until
+  nothing is open.
+- **What trades:** the ML signal alone at 55%+ while the analyst is off; only calls where
+  both agree when it is on. One at-the-money monthly
+  contract each, one trade per stock per earnings report.
+- **What is refused:** bid-ask spread over 15%, fewer than 100 open contracts, over $5,000.
+- **When it sells:** +50%, −30%, 25 days, or 5 days before expiry. It waits if nobody is bidding
+  or the quote is too wide to judge. An option that expires worthless counts as −100%.
+- **Stock splits:** a split renames the option. The run goes red and that one must be closed by hand.
+- **Pause new trades, keep managing open ones:** commit an empty `data/paused.flag`
+  (`git add -f`).
+- **History:** `data/paper_trades.jsonl`; totals are in the weekly report.
+- **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.

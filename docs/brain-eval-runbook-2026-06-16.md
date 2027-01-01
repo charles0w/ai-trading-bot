@@ -46,7 +46,7 @@ scripts/         check_alpaca.py · paper_smoke.py · show_features.py
 3. **Install live deps:** `pip install alpaca-py yfinance lxml anthropic python-dotenv` (**lxml is required** — yfinance's `get_earnings_dates` silently returns nothing without it, which starves the training set).
 4. **Eyeball the brain on a name:** `python scripts/show_features.py NVDA` — see features + whether the naive baseline fires.
 5. **Run the brain (dry run):** `python scripts/run_once.py` — prints a decision per symbol, logs predictions to `data/predictions.jsonl`, places nothing.
-6. **First paper trade (market hours, 6:30am–1pm PT):** `python scripts/paper_smoke.py --underlying SPY --execute`, or `python scripts/run_once.py --execute` once you trust the dry-run output.
+6. **First paper trade (market hours, 6:30am–1pm PT):** `python scripts/paper_smoke.py --underlying SPY --execute`. This buys one contract by hand and nothing will sell it for you. Unattended paper trading is `.github/workflows/paper-trade.yml` (see `deploy/README.md`).
 7. **Grade + scorecard (after a few days):** `python scripts/grade.py` — grades matured calls and prints hit rate / expectancy / calibration.
 
 ## Honest caveats (don't skip)
@@ -74,7 +74,7 @@ scripts/         check_alpaca.py · paper_smoke.py · show_features.py
 - `run_once.py` auto-loads `data/model.json` if present, else falls back to the heuristic.
 - Run: `python scripts/train_model.py` (needs Finnhub + network). In-sample accuracy is optimistic — the paper trial graded net of costs is the real test.
 
-**Daily automation (Mac launchd):** `scripts/run_daily.sh` (grade → scan → run_once) + `deploy/com.charles.atb-daily.plist` (weekdays 07:30 PT) + `deploy/README.md`. Dry run until `ATB_EXECUTE=1`. Same FDA/TCC caveat as eod-recap.
+**Daily automation (Mac launchd):** `scripts/run_daily.sh` (grade → scan → run_once) + `deploy/com.charles.atb-daily.plist` (weekdays 07:30 PT) + `deploy/README.md`. It never places orders. Same FDA/TCC caveat as eod-recap.
 
 **Tests: 83 passing** (added trained-model + dataset/trainer suites).
 

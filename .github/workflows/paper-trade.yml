@@ -1,0 +1,82 @@
+# Paper trading: settle orders, close positions, open new ones. Alpaca PAPER account only.
+#
+# Predictions come from daily-run.yml. This job turns the strong, fresh ones into trades.
+# On/off: repo Settings -> Variables -> ATB_EXECUTE = 1. Anything else is a dry run.
+# Pause new trades but keep managing open ones: commit an empty file at data/paused.flag
+# (git add -f).
+#
+# Why every hour, nights and weekends too: GitHub starts scheduled jobs late, by up to 22 hours
+# for daily-run in late 2026, so the slot that lands in market hours may belong to the night
+# before. Passes outside market hours only ask Alpaca's clock and stop.
+
+name: paper-trade
+
+on:
+  workflow_dispatch:
+    inputs:
+      check:
+        description: "Only check the account (read-only). Untick to run a normal trading pass."
+        type: boolean
+        default: true
+  schedule:
+    - cron: "12 * * * *"
+
+permissions:
+  contents: write
+
+# One pass at a time. Two at once could both see "no position yet".
+concurrency:
+  group: paper-trade
+  cancel-in-progress: false
+
+jobs:
+  trade:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+      ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+      ATB_EXECUTE: ${{ vars.ATB_EXECUTE || '0' }}
+      ATB_ANALYST: ${{ vars.ATB_ANALYST || 'off' }}
+    steps:
+      # ref: main, not the commit that triggered us. A delayed run would otherwise start from a
+      # trade history that is missing the last pass.
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install --quiet alpaca-py
+
+      - name: One paper-trading pass
+        run: |
+          if [ "${{ inputs.check }}" = "true" ]; then
+            python scripts/paper_trade.py --check
+          elif [ "$ATB_EXECUTE" = "1" ]; then
+            python scripts/paper_trade.py --execute
+          else
+            python scripts/paper_trade.py
+          fi
+
+      # Even if the pass reported errors: an order that was sent must be remembered.
+      - name: Commit the trade history
+        if: always()
+        run: |
+          [ -f data/paper_trades.jsonl ] || { echo "no trades yet"; exit 0; }
+          git config user.name "atb-paper-bot"
+          git config user.email "actions@users.noreply.github.com"
+          git add -f data/paper_trades.jsonl
+          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
+          git commit -m "paper-trade: $(date -u '+%Y-%m-%d %H:%M') UTC"
+          # The step runs with `bash -e`: a failed pull must not end the loop.
+          for i in 1 2 3 4 5; do
+            git push origin main && exit 0
+            sleep $((i * 5))
+            git pull --rebase origin main || git rebase --abort || true
+          done
+          echo "::error::Could not save the trade history."
+          exit 1

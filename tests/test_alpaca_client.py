@@ -1,0 +1,99 @@
+"""AlpacaBroker against alpaca-py's real classes, with the network replaced."""
+from __future__ import annotations
+
+from datetime import date, datetime, timezone
+from types import SimpleNamespace as NS
+
+import pytest
+
+pytest.importorskip("alpaca")
+from alpaca.common.exceptions import APIError  # noqa: E402
+from alpaca.trading.enums import OrderSide, OrderStatus, PositionIntent  # noqa: E402
+
+from trader_core.broker.alpaca_client import AlpacaBroker  # noqa: E402
+from trader_core.broker.base import OptionContract  # noqa: E402
+
+OCC = OptionContract("AAPL270226C00200000", "AAPL", "call", 200.0, date(2027, 2, 26))
+
+
+@pytest.fixture
+def broker():
+    b = AlpacaBroker("k", "s", paper=True)
+    assert "paper-api" in b._trading._base_url.value
+    b.sent = []
+    order = NS(id="1", status=OrderStatus.FILLED, filled_qty="1", filled_avg_price="5.0")
+    b._trading = NS(submit_order=lambda r: b.sent.append(r) or order, get_order_by_id=lambda i: order,
+                    get_clock=lambda: NS(is_open=True))
+    return b
+
+
+def test_a_filled_order_is_seen_as_filled(broker):
+    # Regression: str(OrderStatus.FILLED).lower() is "orderstatus.filled", so no fill was ever recorded.
+    o = broker.get_order("1")
+    assert (o.status, o.filled_qty, o.avg_fill_price) == ("filled", 1, 5.0)
+
+
+def test_orders_say_open_and_close_and_carry_our_id(broker):
+    broker.place_order(OCC, "buy", 1, "limit", 5.0, client_order_id="a")
+    broker.place_order(OCC, "sell", 1, "market", client_order_id="b")
+    buy, sell = broker.sent
+    assert (buy.side, buy.position_intent, buy.client_order_id, buy.limit_price) == (OrderSide.BUY, PositionIntent.BUY_TO_OPEN, "a", 5.0)
+    assert (sell.side, sell.position_intent, sell.client_order_id) == (OrderSide.SELL, PositionIntent.SELL_TO_CLOSE, "b")
+
+
+def test_quotes_keep_both_sides_and_open_interest(broker):
+    broker._option_data = NS(get_option_latest_quote=lambda r: {OCC.occ_symbol: NS(bid_price=4.0, ask_price=5.0)})
+    broker._trading.get_option_contracts = lambda r: NS(option_contracts=[NS(symbol=OCC.occ_symbol, strike_price=200.0, open_interest="37")])
+    c = broker.find_option_contract("AAPL", OCC.expiry, 200.0, "call")
+    assert (c.bid, c.ask, c.open_interest) == (4.0, 5.0, 37) and round(c.spread_pct) == 22
+
+
+def test_only_not_found_means_the_order_was_never_sent(broker):
+    def fail(code):
+        def f(_): raise APIError('{"code": 1, "message": "x"}', NS(response=NS(status_code=code), request=None))
+        return f
+    broker._trading.get_order_by_client_id = fail(404)
+    assert broker.find_order_by_client_id("a") is None
+    broker._trading.get_order_by_client_id = fail(500)
+    with pytest.raises(APIError):
+        broker.find_order_by_client_id("a")
+
+
+def test_contracts_changed_by_a_split_are_ignored(broker):
+    def c(root, size): return NS(symbol=f"{root}270226C00200000", root_symbol=root, size=size, strike_price=200.0,
+                                 open_interest="500", expiration_date=OCC.expiry)
+    broker._option_data = NS(get_option_latest_quote=lambda r: {})
+    broker._trading.get_option_contracts = lambda r: NS(option_contracts=[c("AAPL1", "40"), c("AAPL", "100")])
+    assert broker.find_option_contract("AAPL", OCC.expiry, 200.0, "call").occ_symbol == OCC.occ_symbol
+    found = broker.list_option_contracts("AAPL", expiration_gte=OCC.expiry, expiration_lte=OCC.expiry, option_type="call")
+    assert [x.occ_symbol for x in found] == [OCC.occ_symbol]
+
+
+def test_outages_are_raised_not_read_as_nothing_to_buy(broker):
+    def down(r): raise ConnectionError("api down")
+    broker._trading.get_option_contracts, broker._option_data = down, NS(get_option_latest_quote=down)
+    for ask in (lambda: broker.find_option_contract("AAPL", OCC.expiry, 200.0, "call"), lambda: broker.get_option_quote("X"),
+                lambda: broker.list_option_contracts("AAPL", expiration_gte=OCC.expiry, expiration_lte=OCC.expiry, option_type="call")):
+        with pytest.raises(ConnectionError):
+            ask()
+
+
+def test_recent_orders_finds_ours_by_name(broker):
+    def o(cid): return NS(id="1", status=OrderStatus.FILLED, filled_qty="1", filled_avg_price="5", symbol=OCC.occ_symbol, client_order_id=cid)
+    asked = []
+    broker._trading.get_orders = lambda r: asked.append(r) or [o("atb-buy-AAPL-2027-01-25"), o("someone-else"), o(None)]
+    found = broker.recent_orders("atb-buy-", datetime(2027, 1, 20, tzinfo=timezone.utc))
+    assert [(x.client_order_id, x.symbol) for x in found] == [("atb-buy-AAPL-2027-01-25", OCC.occ_symbol)]
+    assert (asked[0].status.value, asked[0].limit, asked[0].after) == ("all", 500, datetime(2027, 1, 20, tzinfo=timezone.utc))
+
+
+def test_an_edited_order_points_to_its_replacement(broker):
+    broker._trading.get_order_by_id = lambda i: NS(id=i, status=OrderStatus.REPLACED, filled_qty="0", filled_avg_price=None, replaced_by="2")
+    assert broker.get_order("1").replaced_by == "2"
+
+
+def test_what_counts_as_a_standard_contract():
+    from trader_core.broker.alpaca_client import _standard
+    ok = lambda root, size, stock: _standard(NS(root_symbol=root, size=size), stock)  # noqa: E731
+    assert ok("AAPL", "100", "AAPL") and ok("BRKB", "100", "BRK.B")
+    assert not ok("AAPL1", "100", "AAPL") and not ok("AAPL", "40", "AAPL")

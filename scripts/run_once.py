@@ -6,7 +6,7 @@
     #   (ANTHROPIC_API_KEY only with --analyst anthropic)
     python scripts/run_once.py                       # dry run over default universe
     python scripts/run_once.py --symbols NVDA,SPY    # specific names
-    python scripts/run_once.py --execute             # place paper orders (market hours)
+    python scripts/run_once.py --execute             # by hand only: buys, but nothing will sell it (see atb/paper.py)
 
 Dry run by default — logs predictions + prints decisions but places no orders.
 """
@@ -51,7 +51,7 @@ def _load_signal():
 def _load_analyst(mode: str):
     """"off" needs no key and no anthropic package. It is not an outage, so it raises no alarm."""
     if mode == "off":
-        print("(AI analyst: off. ML predictions are logged and graded; no trades can fire.)")
+        print("(AI analyst: off. ML predictions are logged and graded; paper-trade.yml trades the strong ones.)")
         return NoAnalyst()
     return LLMAnalyst(anthropic_completion())
 
@@ -62,14 +62,14 @@ DEFAULT_UNIVERSE = ["AAPL", "MSFT", "NVDA", "AMZN", "META", "GOOGL", "TSLA", "SP
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--symbols", default=",".join(DEFAULT_UNIVERSE))
-    ap.add_argument("--execute", action="store_true", help="place paper orders (default: dry run)")
+    ap.add_argument("--execute", action="store_true", help="buy on the paper account by hand; paper-trade.yml will not manage or sell it")
     ap.add_argument("--with-scan", action="store_true",
                     help="append liquid names that reported earnings in the last 8 days "
                          "(the PEAD candidates scan.py surfaces) — without this, unattended "
                          "runs only ever see the default universe and miss the strategy's "
                          "actual setups")
     ap.add_argument("--analyst", default=os.environ.get("ATB_ANALYST") or "off",
-                    help="off (default: ML only, no AI key, no trades) or anthropic")
+                    help="off (default: ML only, no AI key) or anthropic")
     args = ap.parse_args()
     if args.analyst not in ("off", "anthropic"):    # argparse does not check defaults from the environment
         ap.error(f"--analyst / ATB_ANALYST must be 'off' or 'anthropic', not {args.analyst!r}")

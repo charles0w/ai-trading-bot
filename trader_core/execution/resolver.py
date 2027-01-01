@@ -19,8 +19,15 @@ from datetime import date, timedelta
 
 from ..broker.base import Broker, OptionContract
 from .intent import TradeIntent
+from .risk import US_MARKET_HOLIDAYS
 
 log = logging.getLogger(__name__)
+
+
+def is_monthly(expiry: date) -> bool:
+    """Third Friday, or the Thursday before when that Friday is a holiday."""
+    friday = expiry if expiry.weekday() == 4 else expiry + timedelta(days=1)
+    return friday.weekday() == 4 and 15 <= friday.day <= 21 and (expiry == friday or friday in US_MARKET_HOLIDAYS)
 
 
 def _parse_pct(token: str) -> float:
@@ -54,6 +61,7 @@ def resolve_contract(
     today: date | None = None,
     expiry_window_days: int = 7,
     strike_band_pct: float = 0.08,
+    monthly_first: bool = False,
 ) -> OptionContract | None:
     """Pick the listed contract closest to (target_dte, target_strike) and
     return it priced. Returns None if the chain is empty."""
@@ -81,8 +89,9 @@ def resolve_contract(
                     intent.underlying, intent.option_type, lo_exp, hi_exp)
         return None
 
-    # nearest expiry to target, then nearest strike within that expiry
-    best_exp = min({c.expiry for c in chain}, key=lambda e: abs((e - target_exp).days))
+    # nearest expiry to target (monthlies first if asked), then nearest strike within that expiry
+    best_exp = min({c.expiry for c in chain},
+                   key=lambda e: (monthly_first and not is_monthly(e), abs((e - target_exp).days)))
     candidates = [c for c in chain if c.expiry == best_exp]
     chosen = min(candidates, key=lambda c: abs(c.strike - tgt_strike))
 

@@ -52,8 +52,13 @@ jobs:
             echo "No eval changes to commit."
           else
             git commit -m "weekly-eval: $(date -u '+%Y-%m-%d')"
-            git pull --rebase origin main
-            git push origin main
+            # paper-trade.yml pushes to main too, so retry instead of losing the data to a race.
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin main && git push origin main && break
+              git rebase --abort 2>/dev/null || true
+              if [ "$i" = 5 ]; then echo "::error::Could not push to main."; exit 1; fi
+              sleep $((i * 5))
+            done
           fi
 
       - name: Mirror into the vault (obi-secondbrain)

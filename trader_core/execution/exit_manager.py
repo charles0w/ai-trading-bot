@@ -79,7 +79,11 @@ class ExitManager:
         now_pt = datetime.now(PT)
         now_utc = datetime.now(timezone.utc)
         for p in positions:
-            mark = self.broker.get_option_mark(p["occ_symbol"])
+            try:
+                mark = self.broker.get_option_mark(p["occ_symbol"])
+            except Exception:           # one bad symbol must not stop the others from being checked
+                log.exception("Quote failed for %s", p["occ_symbol"])
+                continue
             if mark is None:
                 log.warning("No mark for %s; skipping this tick", p["occ_symbol"])
                 continue

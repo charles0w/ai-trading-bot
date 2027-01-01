@@ -17,6 +17,14 @@ class OptionContract:
     bid: float | None = None
     ask: float | None = None
     last: float | None = None
+    open_interest: int | None = None
+
+    @property
+    def spread_pct(self) -> float | None:
+        """Bid-ask spread as % of mid. None unless both sides are really quoted."""
+        if not self.bid or not self.ask or self.ask < self.bid:
+            return None
+        return (self.ask - self.bid) / ((self.ask + self.bid) / 2) * 100
 
     @property
     def mid(self) -> float | None:
@@ -32,6 +40,9 @@ class OrderResult:
     filled_qty: int = 0
     avg_fill_price: float | None = None
     raw: dict | None = None
+    symbol: str | None = None
+    client_order_id: str | None = None
+    replaced_by: str | None = None
 
 
 @dataclass
@@ -62,6 +73,7 @@ class Broker(ABC):
         order_type: str,               # "market" | "limit"
         limit_price: float | None = None,
         time_in_force: str = "day",
+        client_order_id: str | None = None,
     ) -> OrderResult: ...
 
     @abstractmethod
@@ -91,3 +103,17 @@ class Broker(ABC):
         strike_lte: float | None = None,
         limit: int = 200,
     ) -> list[OptionContract]: ...
+
+    # --- used by atb/paper.py; optional for other brokers ----------------
+
+    def market_is_open(self) -> bool:
+        raise NotImplementedError
+
+    def underlying_price(self, symbol: str) -> float | None:
+        return None
+
+    def find_order_by_client_id(self, client_order_id: str) -> OrderResult | None:
+        raise NotImplementedError
+
+    def recent_orders(self, prefix: str, since) -> list[OrderResult]:
+        raise NotImplementedError
