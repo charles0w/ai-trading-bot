@@ -53,9 +53,9 @@ class FinnhubProvider:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     return json.loads(r.read().decode())
             except (urllib.error.URLError, TimeoutError) as e:
-                # 429 is the call limit. It is per minute and resets by itself, so wait it out: giving up
-                # after a few seconds cost 40 stock-days of predictions in Oct-Nov 2026. 5xx and network
-                # errors usually pass too. 401, 403 and 404 never do.
+                # 429 is the call limit. It is per minute and resets by itself, so wait it out. Giving up after
+                # a few seconds dropped 40 stocks in nine runs of Oct-Nov 2026, TXN and TMO on every day they
+                # could have traded. 5xx and network errors usually pass too. 401, 403 and 404 never do.
                 if getattr(e, "code", 503) < 429 or self._waited >= self.MAX_WAIT:
                     raise
                 time.sleep(15)

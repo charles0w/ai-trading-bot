@@ -37,7 +37,7 @@ def market_day(now: datetime | None = None) -> date:
 
     The daily job starts up to 22 hours late on a machine set to UTC. Between midnight UTC and the next
     opening bell the calendar already says tomorrow, but the newest price is still from before the market
-    reacted to last night's reports. In Dec 2026 four stocks were scored that way, with a move of 0.0%."""
+    reacted to last night's reports. In Dec 2026 four stocks showed a move of 0.0% that way."""
     t = (now or datetime.now(PT)).astimezone(PT)
     d = t.date() if t.time() >= time(6, 30) else t.date() - timedelta(days=1)
     while d.weekday() >= 5 or d in US_MARKET_HOLIDAYS:
