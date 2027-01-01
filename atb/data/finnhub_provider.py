@@ -28,7 +28,7 @@ from .provider import EarningsEvent, OptionQuote, PriceBar
 
 class FinnhubProvider:
     BASE = "https://finnhub.io/api/v1"
-    MAX_WAIT = 300          # seconds one run may spend waiting for the call limit to reset
+    MAX_WAIT = 300          # seconds one script may spend waiting for the call limit to reset or a hiccup to pass
 
     def __init__(self, api_key: str | None = None, *, price_provider=None, fetch_json=None):
         self.api_key = api_key or os.environ.get("FINNHUB_API_KEY")
@@ -52,10 +52,11 @@ class FinnhubProvider:
             try:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     return json.loads(r.read().decode())
-            except urllib.error.HTTPError as e:
-                # The limit is per minute and resets by itself, so wait it out. Giving up after a few
-                # seconds cost 40 stock-days of predictions in the Oct-Nov 2026 season.
-                if e.code != 429 or self._waited >= self.MAX_WAIT:
+            except (urllib.error.URLError, TimeoutError) as e:
+                # 429 is the call limit. It is per minute and resets by itself, so wait it out: giving up
+                # after a few seconds cost 40 stock-days of predictions in Oct-Nov 2026. 5xx and network
+                # errors usually pass too. 401, 403 and 404 never do.
+                if getattr(e, "code", 503) < 429 or self._waited >= self.MAX_WAIT:
                     raise
                 time.sleep(15)
                 self._waited += 15

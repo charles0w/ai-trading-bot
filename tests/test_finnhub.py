@@ -1,6 +1,10 @@
 from __future__ import annotations
 
+import io
 import statistics
+import time
+import urllib.error
+import urllib.request
 from datetime import date
 
 import pytest
@@ -118,18 +122,15 @@ def test_latest_price_falls_back_to_price_provider_when_quote_fails():
 
 # --- busy weeks: the call limit and the row limit ---
 
-def test_waits_for_the_call_limit_to_reset(monkeypatch):
+@pytest.mark.parametrize("problem", [429, 503, None])
+def test_waits_for_the_call_limit_to_reset(monkeypatch, problem):
     """Finnhub answers 429 until the minute is over. Giving up sooner silently loses the stock for the day."""
-    import io
-    import time
-    import urllib.error
-    import urllib.request
     clock = [0.0]
     monkeypatch.setattr(time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
 
     def urlopen(req, timeout):
         if clock[0] < reset:
-            raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {}, None)
+            raise urllib.error.HTTPError(req.full_url, problem, "", {}, None) if problem else urllib.error.URLError("no route")
         return io.BytesIO(b'{"c": 5}')
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
 
@@ -138,9 +139,18 @@ def test_waits_for_the_call_limit_to_reset(monkeypatch):
     reset = float("inf")                    # a real outage must end before the 30-minute job limit, for all stocks together
     p, start = FinnhubProvider(api_key="t"), clock[0]
     for _ in range(40):
-        with pytest.raises(urllib.error.HTTPError):
+        with pytest.raises(urllib.error.URLError):
             p._http_fetch("/quote", {})
     assert clock[0] - start <= 600
+
+
+def test_a_bad_key_fails_at_once(monkeypatch):
+    def urlopen(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 401, "", {}, None)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(time, "sleep", lambda s: pytest.fail("waited for a key that will never work"))
+    with pytest.raises(urllib.error.HTTPError):
+        FinnhubProvider(api_key="t")._http_fetch("/quote", {})
 
 
 def test_calendar_asks_again_for_days_that_were_cut_off():
