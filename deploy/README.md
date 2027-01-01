@@ -44,6 +44,11 @@ turn it on.
 
 Everything appends to `logs/daily.log`; predictions go to `data/predictions.jsonl`.
 
+**Dates:** a run is dated by the last US session that has opened. GitHub starts it up to 22 hours
+late, so a run at 01:50 UTC on Friday still counts as Thursday.
+**Red run, "stocks skipped":** those stocks got no prediction that day. Run daily-run again
+before the next market open to fill the gap. Nothing is logged twice.
+
 ## Paper trading (GitHub: `.github/workflows/paper-trade.yml`)
 
 Runs every hour against the Alpaca **paper** account. Each pass records fills,
