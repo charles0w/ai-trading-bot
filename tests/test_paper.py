@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import sys
 import threading
+import time
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -453,14 +454,16 @@ def test_a_price_lookup_that_fails_or_hangs_costs_only_the_price(script, trouble
         if trouble == "raises":
             raise ConnectionError("403")
         if trouble == "hangs":
-            release.wait(30)
+            release.wait(5)
     ex.underlying_price = price
     mp.setattr("atb.paper.PRICE_WAIT_S", 0.05)
     mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    start = time.monotonic()
     mod.main()                                                                  # a red run would raise SystemExit
     ex.bid, ex.ask = 7.9, 8.1
     mod.main()
     release.set()
+    assert time.monotonic() - start < 4
     t = TradeLog("data/paper_trades.jsonl").load()[0]
     assert [s[0] for s in ex.sent] == ["buy", "sell"] and (t["status"], t["pnl_usd"]) == ("closed", 290.0)
     assert (t["spy_at_entry"], t["spot_at_exit"], t["spy_at_exit"]) == (None, None, None)
