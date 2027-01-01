@@ -492,6 +492,35 @@ def test_check_names_what_is_broken(script, capsys):
     assert "options level" in str(e.value) and "SPY price" in str(e.value) and ex.sent == []
 
 
+def test_check_and_pass_name_every_position_and_who_manages_it(script, capsys):
+    mod, ex, _, mp = script
+    ex.held["COP"] = PositionSnapshot("COP", 100, 125.0, 126.0)                 # shares: an old option that was exercised
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    mod.main()                                                                  # buys an AAPL call next to them
+    occ = TradeLog("data/paper_trades.jsonl").load()[0]["occ_symbol"]
+    line = f"positions in the account: 100 x COP (not managed by the bot), 1 x {occ}\n"
+    assert line in capsys.readouterr().out
+    mp.setattr(sys, "argv", ["paper_trade.py", "--check"])
+    mod.main()
+    assert f"CHECK ok   {line}" in capsys.readouterr().out
+    assert [s[0] for s in ex.sent] == ["buy"] and "COP" in ex.held              # reported, never sold
+    ex.held = {}
+    mod.main()
+    assert "positions in the account: none\n" in capsys.readouterr().out
+
+
+def test_not_being_able_to_list_positions_does_not_fail_a_pass(script, capsys):
+    mod, ex, _, mp = script
+    Path("data/predictions.jsonl").write_text("")                               # nothing to trade, so only the report asks
+
+    def down(): raise ConnectionError("502")
+    ex.list_positions = down
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    mod.main()
+    out = capsys.readouterr().out
+    assert "could not read them: ConnectionError" in out and "SUMMARY" in out and "::error" not in out
+
+
 def test_account_limits_bind(world):
     from trader_core.config import Config
 

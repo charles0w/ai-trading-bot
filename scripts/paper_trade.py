@@ -49,6 +49,13 @@ class DryLog(TradeLog):
         pass
 
 
+def holdings(broker, trades: list[dict]) -> str:
+    """Everything in the account, shares too. The bot never sells what is not in its records, so say which."""
+    ours = {t["occ_symbol"] for t in trades if t["status"] in LIVE}
+    return ", ".join(f"{p.quantity} x {p.occ_symbol}" + ("" if p.occ_symbol in ours else " (not managed by the bot)")
+                     for p in broker.list_positions()) or "none"
+
+
 def check(broker) -> None:
     """Read-only. Exercises every call a trade depends on, so a problem shows up before earnings season."""
     bad = []
@@ -70,7 +77,7 @@ def check(broker) -> None:
 
     probe("options level is 2 or higher", broker.options_level, lambda v: v >= 2)
     probe("has buying power", lambda: broker.buying_power_usd() > 0, bool)
-    probe("option positions in the account", lambda: len(broker.list_positions()), lambda v: True)
+    probe("positions in the account", lambda: holdings(broker, TradeLog(LEDGER).load()), lambda v: True)
     probe("market clock", broker.market_is_open, lambda v: v in (True, False))
     probe("an unknown order reads as never sent", lambda: broker.find_order_by_client_id("atb-check-none"), lambda v: v is None)
     probe("our orders in the last week", lambda: len(broker.recent_orders("atb-", datetime.now(timezone.utc) - timedelta(days=7))), lambda v: True)
@@ -110,6 +117,10 @@ def main() -> None:
         trader.run(PredictionLog("data/predictions.jsonl").load(), wait=lambda: time.sleep(20))
     except Exception as e:              # still print the summary and a readable error
         trader.errors.append(f"pass stopped early: {type(e).__name__}: {str(e)[:160]}")
+    try:
+        print("positions in the account:", holdings(broker, trader.trades))
+    except Exception as e:              # only information: it must not turn a good pass red
+        print(f"positions in the account: could not read them: {type(e).__name__}: {str(e)[:120]}")
     print("SUMMARY", summarize(trader.trades))
     if not args.execute and any(t["status"] in LIVE for t in trader.trades):
         print("::warning title=paper trade::Trades are open but ATB_EXECUTE is off, so nothing will sell them.")
