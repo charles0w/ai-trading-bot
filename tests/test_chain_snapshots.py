@@ -1,12 +1,13 @@
 from __future__ import annotations
 
-from datetime import date, timedelta
+from datetime import timedelta
 
 from atb.chain_snapshots import ChainSnapshots
 from atb.data.provider import EarningsEvent, OptionQuote
 from atb.features import compute_features
 
 from test_features import FakeProvider, _bars
+from trader_core.execution.risk import market_day
 
 
 # --- store semantics ---
@@ -38,7 +39,7 @@ class ChainProvider(FakeProvider):
     """FakeProvider + the optional option_expiries capability."""
 
     def option_expiries(self, symbol):
-        today = date.today()
+        today = market_day()
         return [today + timedelta(days=3),     # too near — must be skipped
                 today + timedelta(days=34),    # nearest to 35-DTE target
                 today + timedelta(days=62)]
@@ -56,10 +57,10 @@ class ChainProvider(FakeProvider):
 
 def test_chain_enrichment_fills_atm_and_records_snapshot(tmp_path, monkeypatch):
     monkeypatch.setenv("ATB_CHAIN_SNAPSHOT_PATH", str(tmp_path / "c.jsonl"))
-    bars = _bars(300, date.today() - timedelta(days=299), lambda i: 100.0)
-    earn = EarningsEvent(symbol="INTC", day=date.today() - timedelta(days=2),
+    bars = _bars(300, market_day() - timedelta(days=299), lambda i: 100.0)
+    earn = EarningsEvent(symbol="INTC", day=market_day() - timedelta(days=2),
                          eps_actual=1.3, eps_estimate=1.0)
-    fv = compute_features(ChainProvider(bars, earnings=earn), "INTC", asof=date.today())
+    fv = compute_features(ChainProvider(bars, earnings=earn), "INTC", asof=market_day())
     assert fv.atm_iv == 0.55                      # 100-strike is ATM at spot 100
     assert fv.open_interest == 1500
     assert fv.spread_pct is not None and fv.spread_pct < 5
@@ -68,7 +69,7 @@ def test_chain_enrichment_fills_atm_and_records_snapshot(tmp_path, monkeypatch):
     assert len(rows) == 1 and rows[0]["symbol"] == "INTC"
     assert rows[0]["atm_iv"] == 0.55 and rows[0]["volume"] == 800.0
     # re-run same day: no duplicate snapshot
-    compute_features(ChainProvider(bars, earnings=earn), "INTC", asof=date.today())
+    compute_features(ChainProvider(bars, earnings=earn), "INTC", asof=market_day())
     assert len(ChainSnapshots(tmp_path / "c.jsonl")._rows()) == 1
 
 
@@ -84,15 +85,15 @@ def test_junk_offhours_chain_is_rejected_and_not_snapshotted(tmp_path, monkeypat
     # 2026-07-27 regression: an off-hours chain served iv=0.0039 with zeroed
     # quotes — recording it would poison the iv_percentile baseline forever
     monkeypatch.setenv("ATB_CHAIN_SNAPSHOT_PATH", str(tmp_path / "c.jsonl"))
-    bars = _bars(300, date.today() - timedelta(days=299), lambda i: 100.0)
-    fv = compute_features(JunkChainProvider(bars), "INTC", asof=date.today())
+    bars = _bars(300, market_day() - timedelta(days=299), lambda i: 100.0)
+    fv = compute_features(JunkChainProvider(bars), "INTC", asof=market_day())
     assert fv.atm_iv is None and fv.open_interest is None
     assert not (tmp_path / "c.jsonl").exists() or ChainSnapshots(tmp_path / "c.jsonl")._rows() == []
 
 
 def test_no_chain_capability_no_enrichment(tmp_path, monkeypatch):
     monkeypatch.setenv("ATB_CHAIN_SNAPSHOT_PATH", str(tmp_path / "c.jsonl"))
-    bars = _bars(300, date.today() - timedelta(days=299), lambda i: 100.0)
-    fv = compute_features(FakeProvider(bars), "INTC", asof=date.today())
+    bars = _bars(300, market_day() - timedelta(days=299), lambda i: 100.0)
+    fv = compute_features(FakeProvider(bars), "INTC", asof=market_day())
     assert fv.atm_iv is None and fv.spread_pct is None
     assert not (tmp_path / "c.jsonl").exists() or ChainSnapshots(tmp_path / "c.jsonl")._rows() == []

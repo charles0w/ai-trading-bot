@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -30,6 +30,19 @@ US_MARKET_HOLIDAYS: set[date] = {
     date(2027, 5, 31), date(2027, 6, 18), date(2027, 7, 5), date(2027, 9, 6),
     date(2027, 11, 25), date(2027, 12, 24),
 }
+
+
+def market_day(now: datetime | None = None) -> date:
+    """The latest US session that has opened. Use this, not date.today(), to date a run.
+
+    The daily job starts up to 22 hours late on a machine set to UTC. Between midnight UTC and the next
+    opening bell the calendar already says tomorrow, but the newest price is still from before the market
+    reacted to last night's reports. In Dec 2026 four stocks were scored that way, with a move of 0.0%."""
+    t = (now or datetime.now(PT)).astimezone(PT)
+    d = t.date() if t.time() >= time(6, 30) else t.date() - timedelta(days=1)
+    while d.weekday() >= 5 or d in US_MARKET_HOLIDAYS:
+        d -= timedelta(days=1)
+    return d
 
 
 @dataclass

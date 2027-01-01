@@ -20,7 +20,7 @@ import sqlite3
 import sys
 import urllib.error
 import urllib.request
-from datetime import date, datetime, timezone
+from datetime import datetime, timezone
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 try:
@@ -31,6 +31,7 @@ except Exception:
 
 from atb.eval.predictions import PredictionLog
 from atb.eval.reliability import summary
+from trader_core.execution.risk import market_day
 
 BASE = os.environ.get("CEOS_DASHBOARD_URL", "https://ceos-enterprise.vercel.app").rstrip("/")
 SECRET = os.environ.get("CEOS_REPORT_SECRET") or os.environ.get("REPORT_SECRET") or ""
@@ -178,7 +179,7 @@ def main() -> None:
     preds = PredictionLog(PREDS).load()
     sc = summary(preds)
     positions = collect_positions()
-    today = date.today().isoformat()
+    today = market_day().isoformat()
     run = run_record_from_predictions(
         [{"date": p.date, "symbol": p.symbol, "direction": p.direction,
           "conviction": p.conviction, "meta": p.meta} for p in preds],

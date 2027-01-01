@@ -12,7 +12,6 @@ from __future__ import annotations
 import json
 import os
 import sys
-from datetime import date
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -26,6 +25,7 @@ from atb.data.yfinance_provider import YFinanceProvider
 from atb.eval.grading import grade_due
 from atb.eval.reliability import summary
 from atb.eval.predictions import PredictionLog
+from trader_core.execution.risk import market_day
 
 
 # Index tickers logged bare in the legacy era — yfinance needs the ^ prefix
@@ -37,7 +37,7 @@ def main() -> None:
     predlog = PredictionLog("data/predictions.jsonl")
     provider = YFinanceProvider()
     graded = grade_due(predlog, lambda s: provider.latest_price(_YF_ALIASES.get(s, s)),
-                       asof=date.today())
+                       asof=market_day())
     print(f"Newly graded: {len(graded)} {graded}")
     print("Scorecard:")
     print(json.dumps(summary(predlog.load()), indent=2, default=str))

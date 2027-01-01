@@ -17,7 +17,7 @@ import argparse
 import os
 import sys
 import traceback
-from datetime import date, timedelta
+from datetime import timedelta
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -37,6 +37,7 @@ from atb.signal.logistic import LogisticSignal
 from atb.signal.pead_model import PeadHeuristicModel
 from atb.store_sqlite import SQLiteStore
 from trader_core.broker.alpaca_client import AlpacaBroker
+from trader_core.execution.risk import market_day
 
 MODEL_PATH = "data/model.json"
 
@@ -80,7 +81,7 @@ def main() -> None:
     symbols = [s.strip().upper() for s in args.symbols.split(",") if s.strip()]
     if args.with_scan:
         from atb.universe import LIQUID
-        today = date.today()
+        today = market_day()
         cal = provider.earnings_calendar(today - timedelta(days=8), today)
         reporters = sorted({it["symbol"] for it in cal
                             if it.get("symbol") in LIQUID and it.get("epsActual") is not None})

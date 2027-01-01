@@ -26,8 +26,9 @@ import sys
 from datetime import date
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from weekly_eval import conviction_label, load_predictions, scorecard  # noqa: E402
+from trader_core.execution.risk import market_day  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 PROJ = "repos/ai-trading-bot"
@@ -210,7 +211,7 @@ def main() -> None:
     today = date.today().isoformat()
 
     _copy_mirrors(vault)
-    _run_note(vault, today)
+    _run_note(vault, market_day().isoformat())      # the date the predictions carry
     if args.mode == "weekly":
         _weekly(vault, today)
     print(f"vault mirror ({args.mode}) written for {today}")

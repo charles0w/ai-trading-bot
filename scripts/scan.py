@@ -28,6 +28,7 @@ from atb.data.yfinance_provider import YFinanceProvider
 from atb.features import compute_features
 
 from atb.universe import LIQUID
+from trader_core.execution.risk import market_day
 
 
 def main() -> None:
@@ -57,6 +58,7 @@ def main() -> None:
         print("\nThese become tradeable 1-2 days AFTER they report (post-IV-crush window).")
         return
 
+    today = market_day()
     cal = provider.earnings_calendar(today - timedelta(days=args.days), today)
     reported = sorted({it["symbol"] for it in cal
                        if it.get("symbol") in LIQUID and it.get("epsActual") is not None})
