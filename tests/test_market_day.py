@@ -73,8 +73,7 @@ def test_no_call_before_the_market_has_reacted(tmp_path, monkeypatch, now, last_
 
 def test_every_daily_step_uses_the_same_day():
     """If one script dated a late run differently, its rows would be missing from the others' reports."""
-    for name in ("run_once", "scan", "grade", "report", "vault_mirror"):
-        src = (ROOT / "scripts" / f"{name}.py").read_text()
-        assert "market_day()" in src, name
-    for name in ("run_once", "grade"):
-        assert "date.today()" not in (ROOT / "scripts" / f"{name}.py").read_text(), name
+    for name in ("scripts/run_once", "scripts/scan", "scripts/grade", "scripts/report", "scripts/vault_mirror", "atb/features", "atb/pipeline"):
+        assert "market_day()" in (ROOT / f"{name}.py").read_text(), name
+    for name in ("scripts/run_once", "scripts/grade", "atb/features", "atb/pipeline"):
+        assert "date.today()" not in (ROOT / f"{name}.py").read_text(), name
