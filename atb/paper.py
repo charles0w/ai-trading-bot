@@ -19,6 +19,7 @@ import os
 import re
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from threading import Thread
 
 from trader_core.config import Config
 from trader_core.execution.exit_manager import ExitManager
@@ -32,6 +33,7 @@ MIN_ML_PROBABILITY = 0.55        # same bar the two-signal rule uses (signal/int
 COOLDOWN_DAYS = 45               # one trade per stock per earnings report
 CLOSE_BEFORE_EXPIRY_DAYS = 5
 MAX_EXIT_SPREAD = 0.25           # wider than this, a midpoint says little about what we would get
+PRICE_WAIT_S = 60                # alpaca-py has no timeout of its own
 LIVE = ("entering", "open", "exiting")
 DEAD_ORDER = ("canceled", "expired", "rejected", "done_for_day")
 
@@ -280,7 +282,8 @@ class PaperTrader:
         return None
 
     def _try_entry(self, p) -> str:
-        spot = self.broker.underlying_price(p.symbol) or p.entry_ref
+        quote = self.broker.underlying_price(p.symbol)
+        spot = quote or p.entry_ref
         intent = TradeIntent(underlying=p.symbol, direction=LONG_CALL if p.direction == "up" else LONG_PUT,
                              target_dte=35, strike_rule="ATM", signal_id=p.id, price_ref=None,
                              conviction=p.conviction or 0.0, meta={})
@@ -324,7 +327,7 @@ class PaperTrader:
             "expiry": c.expiry.isoformat(), "qty": sz.contracts, "status": "entering",
             "entry_order_id": o.broker_order_id, "submitted_at": self._stamp(), "limit_price": c.ask,
             "entry_bid": c.bid, "entry_ask": c.ask, "entry_spread_pct": round(c.spread_pct, 1),
-            "open_interest": c.open_interest, "spot_at_entry": spot})
+            "open_interest": c.open_interest, "spot_at_entry": quote})
         self.log.save(self.trades)
         return f"ORDER buy {sz.contracts} x {c.occ_symbol} at ${c.ask:.2f} (spread {c.spread_pct:.0f}%)"
 
@@ -360,6 +363,31 @@ class PaperTrader:
         if any(t["status"] in ("entering", "exiting") for t in self.trades):
             wait()                       # give marketable orders a moment, then record the fills
             self.settle()
+
+    # ---- 4. for the weekly report: what the stock and the market did ----
+
+    def note_prices(self) -> None:
+        """SPY's price for trades opened in this pass, the stock's and SPY's for trades closed in it.
+        Call it last: every order is sent and saved by then, so a lookup that fails or hangs leaves a
+        gap in the report and nothing else. Gaps are not filled later, when the price would be wrong.
+        A close with no known result gets none: after a stock split the price would look like a crash."""
+        opened = [t for t in self.trades if t["submitted_at"] == self._stamp()]
+        closed = [t for t in self.trades if t.get("closed_at") == self._stamp() and t.get("pnl_usd") is not None]
+        if not opened and not closed:
+            return
+        got: dict[str, float | None] = {}
+
+        def look() -> None:
+            for symbol in ["SPY", *(t["symbol"] for t in closed)]:
+                got[symbol] = self.broker.underlying_price(symbol)
+        worker = Thread(target=look, daemon=True)        # so a hung lookup can be left behind
+        worker.start()
+        worker.join(PRICE_WAIT_S)
+        for t in opened:
+            t["spy_at_entry"] = got.get("SPY")
+        for t in closed:
+            t.update(spot_at_exit=got.get(t["symbol"]), spy_at_exit=got.get("SPY"))
+        self.log.save(self.trades)
 
 
 def summarize(trades: list[dict]) -> dict:

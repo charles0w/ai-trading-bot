@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import sys
+import threading
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -76,6 +77,7 @@ def world(tmp_path):
         def go(self, preds=(), now=MON, mode="ml"):
             t = PaperTrader(self.ex, self.log, mode=mode, now=now, say=self.out.append)   # new machine every time
             t.run(list(preds))
+            t.note_prices()
             self.trades, self.errors = self.log.load(), t.errors
             return self.trades
     return World()
@@ -409,6 +411,101 @@ def test_one_bad_symbol_does_not_stop_the_rest(world):
     world.ex.list_option_contracts = lambda u, **k: (_ for _ in ()).throw(ValueError("boom")) if u == "AAPL" else real(u, **k)
     world.go([call("AAPL", p=0.7), call("MSFT")])
     assert [t["symbol"] for t in world.trades] == ["MSFT"] and len(world.errors) == 1
+
+
+# ---- prices for the weekly report ----
+
+def test_stock_and_spy_prices_are_noted_at_both_ends(world):
+    price = {"AAPL": 200.0, "SPY": 700.0}
+    world.ex.underlying_price = price.get
+    t = world.go([call()])[0]
+    assert (t["spot_at_entry"], t["spy_at_entry"]) == (200.0, 700.0) and "spy_at_exit" not in t
+    price.update(AAPL=220.0, SPY=707.0)
+    world.ex.bid, world.ex.ask = 7.9, 8.1
+    t = world.go(now=MON + timedelta(days=1))[0]
+    assert (t["spot_at_entry"], t["spy_at_entry"], t["spot_at_exit"], t["spy_at_exit"]) == (200.0, 700.0, 220.0, 707.0)
+    price.update(AAPL=1.0, SPY=1.0)
+    assert world.go(now=MON + timedelta(days=2))[0] == t                        # a later pass does not touch it
+
+
+def test_prices_are_looked_up_only_after_every_order_is_sent_and_saved(world):
+    world.go([call()])
+    seen = []
+
+    def price(s):
+        if s == "SPY":
+            seen.append((len(world.ex.sent), [t["status"] for t in world.log.load()]))
+        return 200.0
+    world.ex.underlying_price, world.ex.bid, world.ex.ask = price, 7.9, 8.1
+    world.go([call("MSFT")], now=MON + timedelta(hours=1))
+    assert [s[0] for s in world.ex.sent] == ["buy", "sell", "buy"] and seen == [(3, ["closed", "open"])]
+
+
+@pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
+@pytest.mark.parametrize("trouble", ["none", "raises", "hangs"])
+def test_a_price_lookup_that_fails_or_hangs_costs_only_the_price(script, trouble, monkeypatch):
+    mod, ex, _, mp = script
+    release = threading.Event()
+
+    def price(s):
+        if not ex.sent:                                                         # picking the strike, as before
+            return 200.0
+        if trouble == "raises":
+            raise ConnectionError("403")
+        if trouble == "hangs":
+            release.wait(30)
+    ex.underlying_price = price
+    mp.setattr("atb.paper.PRICE_WAIT_S", 0.05)
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    mod.main()                                                                  # a red run would raise SystemExit
+    ex.bid, ex.ask = 7.9, 8.1
+    mod.main()
+    release.set()
+    t = TradeLog("data/paper_trades.jsonl").load()[0]
+    assert [s[0] for s in ex.sent] == ["buy", "sell"] and (t["status"], t["pnl_usd"]) == ("closed", 290.0)
+    assert (t["spy_at_entry"], t["spot_at_exit"], t["spy_at_exit"]) == (None, None, None)
+
+
+def test_an_old_price_is_not_passed_off_as_the_entry_price(world):
+    world.ex.underlying_price = lambda s: None
+    t = world.go([call()])[0]
+    assert t["status"] == "open" and t["spot_at_entry"] is None                 # it still buys, from the prediction's price
+
+
+def test_a_recovered_trade_gets_no_invented_entry_price(world):
+    world.go([call()])
+    world.log.path.unlink()
+    world.go(now=MON + timedelta(days=1))
+    world.ex.bid, world.ex.ask = 7.9, 8.1
+    t = world.go(now=MON + timedelta(days=2))[0]
+    assert t["recovered"] and "spot_at_entry" not in t and "spy_at_entry" not in t and t["spy_at_exit"] == 200.0
+
+
+@pytest.mark.parametrize("last_bid,noted", [(0, True), (4.9, False)])
+def test_expired_trades_get_prices_only_if_the_result_is_known(world, last_bid, noted):
+    t = world.go([call()])[0]
+    world.trades[0]["last_bid"] = last_bid
+    world.log.save(world.trades)
+    world.ex.held = {}
+    t = world.go(now=datetime.fromisoformat(t["expiry"] + "T16:00:00+00:00") + timedelta(days=3))[0]
+    assert (t["exit_reason"], t["pnl_usd"] is not None, "spot_at_exit" in t) == ("expired", noted, noted)
+
+
+def test_prices_are_noted_even_if_the_pass_stops_early(script):
+    mod, ex, _, mp = script
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    mod.main()
+    ex.fills, ex.bid, ex.ask = False, 7.9, 8.1
+    mod.main()                                                                  # the sell is sent but not filled yet
+    o = list(ex.orders.values())[-1]
+    o.status, o.filled_qty, o.avg_fill_price = "filled", 1, 7.9
+
+    def down(): raise ConnectionError("api down")
+    ex.list_positions = down
+    with pytest.raises(SystemExit):
+        mod.main()
+    t = TradeLog("data/paper_trades.jsonl").load()[0]
+    assert t["status"] == "closed" and t["spy_at_exit"] == 200.0
 
 
 # ---- summary, script, workflow ----

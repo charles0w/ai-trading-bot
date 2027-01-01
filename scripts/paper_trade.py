@@ -117,6 +117,7 @@ def main() -> None:
         trader.run(PredictionLog("data/predictions.jsonl").load(), wait=lambda: time.sleep(20))
     except Exception as e:              # still print the summary and a readable error
         trader.errors.append(f"pass stopped early: {type(e).__name__}: {str(e)[:160]}")
+    trader.note_prices()                # after the orders, whatever happened to them
     try:
         print("positions in the account:", holdings(broker, trader.trades))
     except Exception as e:              # only information: it must not turn a good pass red
