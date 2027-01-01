@@ -1,10 +1,15 @@
 """The GitHub workflows: what they install, what they save, and when they turn red."""
 from __future__ import annotations
 
+import os
 import re
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
+
+from trader_core.execution.risk import market_day
 
 yaml = pytest.importorskip("yaml")
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,3 +46,47 @@ def test_the_suite_runs_on_pull_requests_without_secrets_or_write_access():
     assert w["permissions"] == {"contents": "read"} and "secrets." not in FILES["tests.yml"]
     assert "-r requirements.txt" in step("tests.yml", "Install")["run"]          # all of it, so no test is skipped
     assert "pytest" in step("tests.yml", "Run the tests")["run"]
+
+
+# ---- nothing is lost, and nothing fails quietly ----
+
+def run(script: str, cwd: Path, **env) -> tuple[int, str]:
+    """A step's own script, started the way GitHub starts it."""
+    r = subprocess.run(["bash", "-e", "-c", script], cwd=cwd, env={**os.environ, **env}, capture_output=True, text=True)
+    return r.returncode, r.stdout
+
+
+needs_bash = pytest.mark.skipif(os.name == "nt", reason="needs bash")
+
+
+@pytest.mark.parametrize("name", ["daily-run.yml", "paper-trade.yml", "weekly-eval.yml"])
+def test_even_an_old_run_started_again_begins_with_the_newest_data(name):
+    assert steps(name)[0]["with"]["ref"] == "main"
+
+
+def test_a_failed_grading_does_not_cost_us_the_days_prices():
+    assert step("daily-run.yml", "Run the brain")["if"] == "${{ !cancelled() }}"
+    assert step("daily-run.yml", "Commit prediction log")["if"] == "always()"
+
+
+@needs_bash
+@pytest.mark.parametrize("day,code", [(None, 0), ("2026-12-01", 1)])
+def test_a_session_without_option_prices_turns_the_run_red(tmp_path, day, code):
+    """The prices carry the market's date, which is not today's date on a weekend or after midnight UTC."""
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/chain_snapshots.jsonl").write_text(f'{{"date": "{day or market_day()}", "symbol": "AAPL"}}\n')
+    alarm = step("daily-run.yml", "Fail if no option prices")
+    assert alarm["if"] == "always()"
+    got, out = run('python() { "$PY" "$@"; }\n' + alarm["run"], tmp_path, PY=sys.executable, PYTHONPATH=str(ROOT))
+    assert got == code and ("::error::" in out) == bool(code)
+
+
+@needs_bash
+@pytest.mark.parametrize("name", ["daily-run.yml", "weekly-eval.yml"])
+@pytest.mark.parametrize("push,code", [("works", 0), ("fails", 1)])
+def test_a_vault_copy_that_never_arrives_turns_the_run_red(tmp_path, name, push, code):
+    (tmp_path / "vault").mkdir()
+    fakes = """git() { [ "$1" != diff ] && [ "$1 $PUSH" != "push fails" ]; }; python() { :; }; ssh-keyscan() { :; }\n"""
+    script = step(name, "Mirror into the vault")["run"].replace("/tmp/vault", str(tmp_path / "vault"))
+    got, out = run(fakes + script, tmp_path, HOME=str(tmp_path), VAULT_DEPLOY_KEY="x", PUSH=push)
+    assert got == code and ("::error::" in out) == bool(code)

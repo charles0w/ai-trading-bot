@@ -29,6 +29,8 @@ jobs:
       PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main             # the newest data, also when an old run is started again
 
       - uses: actions/setup-python@v5
         with:
@@ -78,5 +80,8 @@ jobs:
           if git diff --cached --quiet; then echo "vault already current"; exit 0; fi
           git commit -m "ai-trading-bot: mirror weekly eval $(date -u '+%Y-%m-%d')"
           for i in 1 2 3; do
-            git push origin main && break || git pull --rebase origin main
+            git push origin main && exit 0
+            git pull --rebase origin main
           done
+          echo "::error::Could not push to the vault."
+          exit 1

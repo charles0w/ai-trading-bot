@@ -66,14 +66,6 @@ def test_a_result_that_never_arrives_is_mentioned(monkeypatch, tmp_path, capsys)
     assert "shows no earnings: GE\n" in capsys.readouterr().out
 
 
-def test_trouble_before_the_brain_does_not_cost_the_predictions():
-    yaml = pytest.importorskip("yaml")
-    steps = yaml.safe_load((ROOT / ".github/workflows/daily-run.yml").read_text())["jobs"]["daily"]["steps"]
-    for start in ("Run the brain", "Commit prediction log"):
-        assert next(s for s in steps if s.get("name", "").startswith(start))["if"] == "!cancelled()"
-    assert steps[0]["with"]["ref"] == "main"            # a stale copy could not be pushed back
-
-
 def test_workflow_fails_on_the_flag_after_the_commit_step():
     yaml = pytest.importorskip("yaml")
     steps = yaml.safe_load((ROOT / ".github/workflows/daily-run.yml").read_text())["jobs"]["daily"]["steps"]
