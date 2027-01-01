@@ -19,10 +19,10 @@ env/
 # commit, never an implicit per-machine divergence.
 /data/*
 !/data/model.json
+!/data/dip_trades.jsonl
 !/data/predictions.jsonl
 !/data/chain_snapshots.jsonl
 !/data/paper_trades.jsonl
-!/data/dip_trades.jsonl
 *.duckdb
 *.duckdb.wal
 *.parquet
