@@ -137,6 +137,12 @@ class FakeBroker(Broker):
         return out[:limit]
 
 
+@pytest.fixture(autouse=True)
+def not_paused(monkeypatch, tmp_path):
+    """Pausing the bot means committing data/paused.flag. That must not turn the tests red."""
+    monkeypatch.setattr("trader_core.execution.risk.PAUSE_FLAG", tmp_path / "paused.flag")
+
+
 @pytest.fixture
 def store():
     return InMemoryStore()

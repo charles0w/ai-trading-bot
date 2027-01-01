@@ -12,6 +12,13 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 import weekly_eval as we  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def not_the_real_data(monkeypatch, tmp_path):
+    """The bot saves new rows every day. What it saved must not decide whether a test passes."""
+    for name in ("PRED", "SNAPS", "TRADES"):
+        monkeypatch.setattr(we, name, tmp_path / f"no_{name}.jsonl")
+
+
 def _row(days_ago, direction="up", entry=100.0, exit_=101.0, comp="ml"):
     ret = (exit_ / entry - 1) * 100 * (1 if direction == "up" else -1)
     return {"date": (date.today() - timedelta(days=days_ago)).isoformat(), "symbol": "X",
@@ -158,16 +165,28 @@ def test_a_report_scored_on_five_days_counts_once():
     assert "| ml, once per report | 3 | 66.7% |" in we.render(card, "ok")
 
 
+@pytest.mark.parametrize("stock_exit,verdict", [(101.0, "so luck alone could explain it"), (105.0, "wait until a second season")])
+def test_the_once_per_report_line_says_if_it_could_be_luck(snaps, stock_exit, verdict):
+    snaps({("2026-08-10", "SPY"): 700.0, ("2026-08-17", "SPY"): 700.0})
+    rows = [_call(stock_exit + (5 if i % 2 else -5), symbol=f"S{i}") for i in range(30)]
+    assert verdict in we.render(we.scorecard(rows), "ok")
+    assert "That line is" not in we.render(we.scorecard(rows[:29]), "ok")       # too few to judge
+
+
 def test_strong_calls_that_were_never_bought_are_named(monkeypatch, tmp_path):
     def c(symbol, days_ago=7, p=0.6, comp="ml"): return {**_row(days_ago, comp=comp), "symbol": symbol, "conviction": p}
     f = tmp_path / "p.jsonl"
     f.write_text("".join(json.dumps(r) + "\n" for r in [
-        c("BOUGHT"), c("REFUSED"), c("REFUSED", 8), c("NOFILL"), c("WEAK", p=0.54), c("FRESH", 0), c("OLD", 40), c("AI", comp="llm")]))
+        c("BOUGHT"), c("AGAIN"), c("REFUSED"), c("REFUSED", 8), c("NOFILL"), c("WEAK", p=0.54), c("FRESH", 0), c("OLD", 40), c("AI", comp="llm")]))
     monkeypatch.setattr(we, "PRED", f)
-    soon = (date.today() - timedelta(days=7)).isoformat()
-    out = _paper(monkeypatch, tmp_path, [_trade(1, 1, symbol="BOUGHT", signal_date=soon), _trade(1, 1, symbol="NOFILL", signal_date=soon, status="not_filled")])
-    assert "Strong calls in the last 30 days: 3 stocks, 1 bought. Not bought: NOFILL, REFUSED." in out
-    assert "3 stocks, 0 bought" in _paper(monkeypatch, tmp_path, [])            # no trade at all: that is when it matters most
+    soon, last_report = ((date.today() - timedelta(days=d)).isoformat() for d in (8, 75))
+    monkeypatch.delenv("ATB_ANALYST", raising=False)
+    out = _paper(monkeypatch, tmp_path, [_trade(1, 1, symbol="BOUGHT", signal_date=soon), _trade(1, 1, symbol="NOFILL", signal_date=soon, status="not_filled"),
+                                         _trade(1, 1, symbol="AGAIN", signal_date=last_report)])
+    assert "Strong calls in the last 30 days: 4 stocks, 1 bought. Not bought: AGAIN, NOFILL, REFUSED." in out
+    assert "4 stocks, 0 bought" in _paper(monkeypatch, tmp_path, [])            # no trade at all: that is when it matters most
+    monkeypatch.setenv("ATB_ANALYST", "anthropic")                              # then most of these may not trade, and nothing logs why
+    assert "Strong calls" not in _paper(monkeypatch, tmp_path, [])
 
 
 def test_the_report_needs_no_installed_packages():

@@ -39,6 +39,11 @@ class TestMissedWeekdays:
         # Sat 8/8 and Sun 8/9 are not trading days and must not be flagged
         assert m.missed_weekdays(existing, today=date(2026, 8, 10), lookback=3) == []
 
+    def test_ignores_holidays(self):
+        """On Martin Luther King day the run writes Friday's note again, so the 18th never gets its own."""
+        m = _load_mirror()
+        assert m.missed_weekdays({"2027-01-14", "2027-01-15"}, today=date(2027, 1, 20), lookback=6) == ["2027-01-19"]
+
     def test_excludes_today(self):
         """Today's note is written just after this check runs, so its absence
         must never be reported as a miss — even on a wide lookback."""
@@ -72,10 +77,11 @@ class TestGapCallout:
         assert "2026-08-06" in out
         assert out.lstrip().startswith("> [!warning]")
 
-    def test_mentions_the_holiday_caveat(self):
-        """No holiday calendar here, so the callout must not assert failure."""
+    def test_a_market_holiday_is_not_a_missing_run(self):
+        """Runs are filed under the last session, so 18 January 2027 never gets a note."""
         m = _load_mirror()
-        assert "holiday" in m.gap_callout(["2026-08-06"]).lower()
+        existing = {"2027-01-14", "2027-01-15", "2027-01-19"}
+        assert m.missed_weekdays(existing, today=date(2027, 1, 20), lookback=6) == []
 
 
 def test_weekly_note_does_not_round_the_hit_rate_twice(tmp_path, monkeypatch):

@@ -29,6 +29,9 @@ US_MARKET_HOLIDAYS: set[date] = {
     date(2027, 1, 1), date(2027, 1, 18), date(2027, 2, 15), date(2027, 3, 26),
     date(2027, 5, 31), date(2027, 6, 18), date(2027, 7, 5), date(2027, 9, 6),
     date(2027, 11, 25), date(2027, 12, 24),
+    # 1 January 2028 is a Saturday: no day off for it.
+    date(2028, 1, 17), date(2028, 2, 21), date(2028, 4, 14), date(2028, 5, 29), date(2028, 6, 19),
+    date(2028, 7, 4), date(2028, 9, 4), date(2028, 11, 23), date(2028, 12, 25),
 }
 
 

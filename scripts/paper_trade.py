@@ -11,12 +11,10 @@ The broker is hard-wired to Alpaca's paper account. There is no live mode here.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import sys
 import time
 from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -26,7 +24,7 @@ try:
 except Exception:
     pass
 
-from atb.chain_snapshots import DEFAULT_PATH as SNAPSHOTS
+from atb.chain_snapshots import DEFAULT_PATH as SNAPSHOTS, ChainSnapshots
 from atb.eval.predictions import PredictionLog
 from atb.paper import LEDGER, LIVE, PaperTrader, TradeLog, WouldTrade, sessions_since, summarize
 from trader_core.broker.alpaca_client import AlpacaBroker
@@ -59,11 +57,12 @@ def holdings(broker, trades: list[dict]) -> str:
                      for p in broker.list_positions()) or "none"
 
 
-def daily_run_is_missing(today: date) -> str | None:
+def daily_run_is_missing(today: date, calls: list) -> str | None:
     """GitHub sometimes never starts a job, and a job that never started cannot turn red. The daily run
-    saves prices every session, so old prices mean it is gone, and with it every new trade."""
-    path = Path(SNAPSHOTS)
-    newest = max((json.loads(x)["date"] for x in path.read_text().splitlines() if x.strip()), default=None) if path.exists() else None
+    saves prices every session, so old prices mean it is gone, and with it every new trade. If it saved
+    calls but no prices it did run, and is red itself."""
+    saved = [r.get("date") or "" for r in ChainSnapshots(SNAPSHOTS)._rows()] + [c.date for c in calls]
+    newest = max(saved, default="")
     if newest and sessions_since(date.fromisoformat(newest), today) > 2:        # 1 is normal, 2 is one missed day
         return f"daily-run has saved nothing since {newest}, so there are no new calls to trade. Start it by hand"
     return None
@@ -126,12 +125,17 @@ def main() -> None:
         print(f"nothing to do until it opens; {sum(t['status'] in LIVE for t in log.load())} trade(s) live")
         return
     trader = PaperTrader(broker if args.execute else DryBroker(broker), log, mode=mode)
+    calls = []
     try:
-        trader.run(PredictionLog("data/predictions.jsonl").load(), wait=lambda: time.sleep(20))
+        calls = PredictionLog("data/predictions.jsonl").load()
+    except Exception as e:              # selling does not need them
+        trader.errors.append(f"could not read the predictions, so not buying: {type(e).__name__}: {str(e)[:120]}")
+    try:
+        trader.run(calls, wait=lambda: time.sleep(20))
     except Exception as e:              # still print the summary and a readable error
         trader.errors.append(f"pass stopped early: {type(e).__name__}: {str(e)[:160]}")
     trader.note_prices()                # after the orders, whatever happened to them
-    trader.errors += filter(None, [daily_run_is_missing(trader.today)])
+    trader.errors += filter(None, [daily_run_is_missing(trader.today, calls)])
     try:
         print("positions in the account:", holdings(broker, trader.trades))
     except Exception as e:              # only information: it must not turn a good pass red

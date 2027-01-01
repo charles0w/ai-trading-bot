@@ -38,6 +38,7 @@ class FinnhubProvider:
 
     # --- HTTP -----------------------------------------------------------
     def _http_fetch(self, path: str, params: dict):
+        import http.client
         import json
         import time
         import urllib.error
@@ -52,10 +53,10 @@ class FinnhubProvider:
             try:
                 with urllib.request.urlopen(req, timeout=15) as r:
                     return json.loads(r.read().decode())
-            except (urllib.error.URLError, TimeoutError) as e:
+            except (OSError, http.client.HTTPException, json.JSONDecodeError) as e:      # OSError: every network error
                 # 429 is the call limit. It is per minute and resets by itself, so wait it out. Giving up after
                 # a few seconds dropped 40 stocks in nine runs of Oct-Nov 2026, TXN and TMO on every day they
-                # could have traded. 5xx and network errors usually pass too. 401, 403 and 404 never do.
+                # could have traded. 5xx, hang-ups and half replies usually pass too. 401, 403 and 404 never do.
                 if getattr(e, "code", 503) < 429 or self._waited >= self.MAX_WAIT:
                     raise
                 time.sleep(15)
@@ -80,8 +81,10 @@ class FinnhubProvider:
         # A reply holds about 1,500 rows, newest first, and the rest is cut without a word. In Nov 2026 a
         # week's worth lost its oldest days. So ask again for the days that are missing from this reply.
         oldest = min((r["date"] for r in rows if r.get("date")), default="")
-        if not symbol and frm.isoformat() < oldest < to.isoformat():
-            rows = [r for r in rows if r.get("date") != oldest] + self.earnings_calendar(frm, date.fromisoformat(oldest))
+        # The oldest day may be cut in half, so it is asked for again, unless it is all we got: then the day before.
+        if not symbol and frm.isoformat() < oldest and frm < to:
+            until = min(date.fromisoformat(oldest), to - timedelta(days=1))
+            rows = rows + [r for r in self.earnings_calendar(frm, until) if r not in rows]
         return rows
 
     def recent_earnings(self, symbol: str, *, asof: date) -> EarningsEvent | None:

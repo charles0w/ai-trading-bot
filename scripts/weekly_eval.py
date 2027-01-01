@@ -96,6 +96,15 @@ def minus_spy(graded: list[dict]) -> dict[int, float]:
     return out
 
 
+def luck(gap: float, margin: float) -> str:
+    """`margin` is two standard errors, as if every trade stood alone. Trades in one earnings season move
+    together, so a model with no skill gets past it far more often than the textbook 1 time in 20."""
+    if abs(gap) <= margin:
+        return "luck alone could explain it."
+    return (f"this is {'better' if gap > 0 else 'worse'} than SPY by more than luck usually explains. "
+            "Trades in one earnings season move together, so wait until a second season says the same.")
+
+
 def once_per_report(rows: list[dict]) -> list[dict]:
     """The first call for each earnings report. A stock is scored on every day of its window, and those
     calls are nearly the same bet, so counting them all makes the evidence look bigger than it is."""
@@ -183,19 +192,22 @@ def paper_section() -> str:
 
 def not_bought(calls: list[dict], trades: list[dict]) -> str:
     """Strong calls of the last 30 days that never became a trade. Without this line, a season in which
-    everything was refused looks like a quiet one."""
+    everything was refused looks like a quiet one. With the AI on, only calls it agrees with may trade."""
     from atb.paper import COOLDOWN_DAYS, MIN_ML_PROBABILITY, sessions_since
-    today = date.today()
-    strong = {r["symbol"] for r in calls
-              if _component(r) == "ml" and (r.get("conviction") or 0) >= MIN_ML_PROBABILITY
-              and (today - date.fromisoformat(r["date"])).days <= 30
-              and sessions_since(date.fromisoformat(r["date"]), today) > 1}     # younger ones can still be bought
-    bought = {t["symbol"] for t in trades if t["status"] != "not_filled"
-              and (today - date.fromisoformat(t["signal_date"])).days <= 30 + COOLDOWN_DAYS}
-    if not strong:
+    if (os.environ.get("ATB_ANALYST") or "off") != "off":
         return ""
-    missed = sorted(strong - bought)
-    return (f"\n\nStrong calls in the last 30 days: {len(strong)} stocks, {len(strong & bought)} bought."
+    today, day = date.today(), date.fromisoformat
+    strong = [r for r in calls if _component(r) == "ml" and (r.get("conviction") or 0) >= MIN_ML_PROBABILITY
+              and (today - day(r["date"])).days <= 30
+              and sessions_since(day(r["date"]), today) > 1]                    # younger ones can still be bought
+    bought = {r["symbol"] for r in strong for t in trades
+              if t["symbol"] == r["symbol"] and t["status"] != "not_filled"
+              and abs((day(r["date"]) - day(t["signal_date"])).days) < COOLDOWN_DAYS}       # the same report
+    stocks = {r["symbol"] for r in strong}
+    if not stocks:
+        return ""
+    missed = sorted(stocks - bought)
+    return (f"\n\nStrong calls in the last 30 days: {len(stocks)} stocks, {len(bought)} bought."
             + (f" Not bought: {', '.join(missed)}. The hourly paper-trade logs say why." if missed else ""))
 
 
@@ -218,11 +230,8 @@ def in_shares(trades: list[dict]) -> str:
     if len(rows) < ENOUGH_TRADES:
         note = f"Averages per trade. Fewer than {ENOUGH_TRADES} trades: too few to judge.\n"
     else:
-        # Two standard errors. "At least", because trades in one earnings season move together.
         margin = 2 * statistics.stdev(beyond) / len(rows) ** 0.5
-        note = (f"Averages per trade. Give or take at least {margin:.1f}%, so "
-                + ("luck alone could explain it.\n" if abs(stock - spy) <= margin else
-                   f"this is {'better' if stock > spy else 'worse'} than SPY by more than luck usually explains.\n"))
+        note = f"Averages per trade. Give or take at least {margin:.1f}%, so {luck(stock - spy, margin)}\n"
     return (head + "| Trades | Option | Stock | SPY | Stock minus SPY | Beat SPY |\n|---|---|---|---|---|---|\n"
             f"| {len(rows)} | {option:+.1f}% | {stock:+.1f}% | {spy:+.1f}% | {stock - spy:+.1f}% | {sum(b > 0 for b in beyond)} |\n\n"
             + note + left_out)
@@ -234,8 +243,9 @@ def stall_warning(card: dict) -> str:
     if d is None or d <= STALL_DAYS:
         return ""
     return (f"> **PIPELINE STALLED: no new prediction for {d} days** (newest {card['newest_entry']}). "
-            "Every number below is frozen, not current. Check the latest daily-run log for "
-            "`LLM analyst down` or provider errors.\n\n")
+            "Every number below is frozen, not current. Open the latest daily-run on GitHub. Red: read its error. "
+            "Green: the job works, and probably no company on the list has reported lately. That is normal only "
+            "between earnings seasons.\n\n")
 
 
 def narrative(card: dict) -> str:
@@ -284,8 +294,9 @@ def render(card: dict, verdict: str) -> str:
     hit = f"{card['hit_rate']:.1%}" if card["hit_rate"] is not None else "—"
     mean = f"{card['mean_return_pct']:+.2f}%" if card["mean_return_pct"] is not None else "—"
     once = card["by_component"].get("ml, once per report") or {}
-    margin = (f"\nThat line is {once['minus_spy_pct']:+.2f}% against SPY, give or take at least {once['minus_spy_margin']:.2f}%."
-              if once.get("minus_spy_margin") is not None else "")
+    margin = (f"\nThat line is {once['minus_spy_pct']:+.2f}% against SPY, give or take at least {once['minus_spy_margin']:.2f}%, "
+              f"so {luck(once['minus_spy_pct'], once['minus_spy_margin'])}"
+              if once.get("minus_spy_rows", 0) >= ENOUGH_TRADES else "")
     return f"""# Weekly eval — {card['asof']}
 
 Generated by `scripts/weekly_eval.py` in GitHub Actions ({datetime.now(timezone.utc).isoformat(timespec='seconds')}).
@@ -319,9 +330,10 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 |---|---|---|---|---|---|
 {comp_rows}
 
-Minus SPY: the return in the direction of the call, less the same bet on SPY over the same days. Above zero beats
-the market. It covers fewer rows than Mean return, because some days have no usable SPY price on file. A stock is
-scored on several days after one report, which is nearly the same bet, so judge the model on "once per report".{margin}
+Minus SPY: the return in the direction of the call, less the same bet on SPY over the same days (for a down call, a
+bet that SPY falls). Above zero beats the market. It covers fewer rows than Mean return, because some days have no
+usable SPY price on file, so do not compare those two columns. A stock is scored on several days after one report,
+which is nearly the same bet, so judge the model on "once per report".{margin}
 
 ## Paper trades
 

@@ -330,7 +330,7 @@ class World:
             self.request("stock price")
         except Down:
             return None                                                 # the real broker code does the same
-        return round(self.spot[stock_of(symbol)], 2)
+        return 700.0 if symbol == "SPY" else round(self.spot[stock_of(symbol)], 2)
 
     def buying_power_usd(self):
         self.request("account")
@@ -433,11 +433,20 @@ def one_pass(w: World) -> list[dict]:
 
     def say(text): w.diary.append(f"{w.now:%Y-%m-%d %H:%M}    bot: {text.strip()}")
     bot, died = PaperTrader(w, w.ledger, mode=w.mode, cfg=w.cfg, now=w.now, say=say), False
+    killed = False
     try:
         bot.run(w.calls, wait=w.work)
     except (Down, Killed) as e:
         died = True
         say(f"stopped: {type(e).__name__} {e}")
+        killed = isinstance(e, Killed)
+    if not killed:                                                      # the script goes on after an error, not after a kill
+        before = [dict(t) for t in w.ledger.rows]
+        try:
+            bot.note_prices()
+        except Killed:
+            say("stopped while noting prices")
+        check_notes(w, before)
     for e in bot.errors:
         say("ERROR " + e)
         if re.search(r"\w+Error\b", e):
@@ -453,6 +462,17 @@ def sell_is_due(t: dict, bid: float, ask: float, now: datetime, slack: float) ->
     gain = ((bid + ask) / 2 if ask else bid) / t["entry_price"] - 1
     return ((date.fromisoformat(t["expiry"]) - now.date()).days <= 5 or (now - datetime.fromisoformat(t["entry_at"])).days >= 25
             or gain > 0.5 + slack or gain < -0.3 - slack)
+
+
+def check_notes(w: World, before: list[dict]) -> None:
+    """The prices noted for the weekly report: today's, never changed later, and nothing else is touched."""
+    for old, t in zip(before, w.ledger.rows):
+        new = {k: v for k, v in t.items() if k not in old or old[k] != v}
+        if new.keys() - {"spy_at_entry", "spy_at_exit", "spot_at_exit"} or any(old.get(k) is not None for k in new):
+            w.bad("a price note changed the history", f"{t['id']} {new}")
+        sold = next((o.sent_at.date() for o in w.orders.values() if o.symbol == t["occ_symbol"] and o.side == "sell" and o.status == "filled"), None)
+        if new.get("spot_at_exit") and t["exit_reason"] != "expired" and sold != w.sessions[-1]:
+            w.bad("noted another day's price", f"{t['id']} sold {sold}")
 
 
 def check_pass(w: World, bot: PaperTrader, died: bool) -> None:

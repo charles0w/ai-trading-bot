@@ -46,6 +46,7 @@ Everything appends to `logs/daily.log`; predictions go to `data/predictions.json
 
 **Dates:** a run is dated by the last US session that has opened. GitHub starts it up to 22 hours
 late, so a run at 01:50 UTC on Friday still counts as Thursday.
+
 **Red run, "stocks skipped":** those stocks got no prediction that day. Run daily-run again
 before the next market open to fill the gap. Nothing is logged twice.
 
@@ -61,6 +62,7 @@ closes what should be closed, then opens new trades.
   both agree when it is on. One at-the-money monthly
   contract each, one trade per stock per earnings report.
 - **What is refused:** bid-ask spread over 15%, fewer than 100 open contracts, over $5,000.
+  Buying also stops at 50 open trades, at $100,000 in open trades, and for the rest of a day that lost $10,000.
 - **When it sells:** +50%, −30%, 25 days, or 5 days before expiry. It waits if nobody is bidding
   or the quote is too wide to judge. An option that expires worthless counts as −100%.
 - **Stock splits:** a split renames the option. The run goes red and that one must be closed by hand.
@@ -71,12 +73,14 @@ closes what should be closed, then opens new trades.
   The weekly report also gives each result minus the same bet on SPY. Above zero beats the market.
 - **Test it hard before changing `atb/paper.py`:** `python tests/season_sim.py 1000` plays 1,000 random seasons
   with outages, lost replies and splits against a fake broker, and compares the bot's records with the truth (half a minute).
-- **"daily-run has saved nothing since ...":** GitHub never started the daily job for two sessions in a row.
-  Actions → daily-run → Run workflow. Without it there are no new calls to trade.
+- **"daily-run has saved nothing since ...":** the daily job did not run, or failed, two sessions in a row.
+  Actions → daily-run. If the last run is red, open it and read the error. If not, press Run workflow.
+  Without it there are no new calls to trade.
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
 - **"Not managed by the bot":** the check, and every pass while the market is open, lists what the account
   holds, shares included. Anything with this label is not in the bot's records. It never sells it, and leaves
   that stock alone until you close it by hand.
+  If the same run is red because the reply to a buy was lost, wait for the next run: it finds that option and takes it over.
 
 ## Tests
 

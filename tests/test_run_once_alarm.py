@@ -24,7 +24,8 @@ def _run(monkeypatch, tmp_path, extra, *, symbol=None, args=("--symbols", "AAPL"
                  "anthropic_completion", "_load_signal"):
         monkeypatch.setattr(run_once, name, lambda *a, **k: None)
     if calendar is not None:
-        monkeypatch.setattr(run_once, "FinnhubProvider", lambda **k: SimpleNamespace(earnings_calendar=lambda *a: calendar))
+        monkeypatch.setattr(run_once, "FinnhubProvider", lambda **k: SimpleNamespace(
+            earnings_calendar=calendar if callable(calendar) else lambda *a: calendar))
     monkeypatch.setattr(run_once, "market_day", lambda: date(2027, 2, 3))
     monkeypatch.setattr(run_once, "run_symbol", symbol or (lambda s, **k: SimpleNamespace(
         reason="x", decision="no_trade", intent=None, contract=None, extra=extra)))
@@ -56,6 +57,14 @@ def test_a_skipped_stock_sets_the_flag_and_is_named(monkeypatch, tmp_path, capsy
 
 def test_an_empty_earnings_calendar_is_an_outage(monkeypatch, tmp_path):
     assert _run(monkeypatch, tmp_path, {}, args=("--with-scan",), calendar=[]) == "STOCKS_SKIPPED=1\n"
+
+
+def test_a_broken_earnings_calendar_does_not_cost_us_the_stocks_we_always_follow(monkeypatch, tmp_path, capsys):
+    def broken(*a):
+        raise TimeoutError("timed out")
+    assert _run(monkeypatch, tmp_path, {}, args=("--with-scan",), calendar=broken) == "STOCKS_SKIPPED=1\n"
+    out = capsys.readouterr().out
+    assert "SPY " in out and "earnings calendar failed: TimeoutError: timed out" in out
 
 
 def test_a_result_that_never_arrives_is_mentioned(monkeypatch, tmp_path, capsys):

@@ -67,6 +67,8 @@ def test_even_an_old_run_started_again_begins_with_the_newest_data(name):
 def test_a_failed_grading_does_not_cost_us_the_days_prices():
     assert step("daily-run.yml", "Run the brain")["if"] == "${{ !cancelled() }}"
     assert step("daily-run.yml", "Commit prediction log")["if"] == "always()"
+    assert step("daily-run.yml", "Scan")["timeout-minutes"] <= 10                # a scan that hangs must leave time for the brain
+    assert step("daily-run.yml", "Report to ceos")["if"] == "${{ !cancelled() }}"     # nor a failed vault push the report
 
 
 @needs_bash
@@ -90,3 +92,7 @@ def test_a_vault_copy_that_never_arrives_turns_the_run_red(tmp_path, name, push,
     script = step(name, "Mirror into the vault")["run"].replace("/tmp/vault", str(tmp_path / "vault"))
     got, out = run(fakes + script, tmp_path, HOME=str(tmp_path), VAULT_DEPLOY_KEY="x", PUSH=push)
     assert got == code and ("::error::" in out) == bool(code)
+
+
+def test_a_vault_that_refuses_our_copy_does_not_cost_us_the_dashboard():
+    assert step("daily-run.yml", "Report to ceos-enterprise")["if"] == "${{ !cancelled() }}"

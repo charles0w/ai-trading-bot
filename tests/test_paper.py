@@ -161,7 +161,7 @@ def test_history_lost_after_selling_keeps_the_result(world):
     world.go(now=MON + timedelta(days=1))
     world.log.path.write_text(before)
     t = world.go(now=MON + timedelta(days=1, hours=1))[0]
-    assert (t["status"], t["pnl_usd"]) == ("closed", -170.0) and len(world.ex.sent) == 2
+    assert (t["status"], t["pnl_usd"], t["exit_reason"]) == ("closed", -170.0, "recovered") and len(world.ex.sent) == 2
 
 
 def test_cooldown_lasts_until_the_next_report(world):
@@ -420,11 +420,13 @@ def test_stock_and_spy_prices_are_noted_at_both_ends(world):
     t = world.go([call()])[0]
     assert (t["spot_at_entry"], t["spy_at_entry"]) == (200.0, 700.0) and "spy_at_exit" not in t
     price.update(AAPL=220.0, SPY=707.0)
+    assert world.go(now=MON + timedelta(hours=1))[0]["spy_at_entry"] == 700.0
     world.ex.bid, world.ex.ask = 7.9, 8.1
     t = world.go(now=MON + timedelta(days=1))[0]
     assert (t["spot_at_entry"], t["spy_at_entry"], t["spot_at_exit"], t["spy_at_exit"]) == (200.0, 700.0, 220.0, 707.0)
     price.update(AAPL=1.0, SPY=1.0)
-    assert world.go(now=MON + timedelta(days=2))[0] == t                        # a later pass does not touch it
+    for later in (timedelta(days=1, hours=1), timedelta(days=2)):
+        assert world.go(now=MON + later)[0] == t                                # a later pass does not touch it
 
 
 def test_prices_are_looked_up_only_after_every_order_is_sent_and_saved(world):
@@ -494,6 +496,16 @@ def test_prices_are_noted_even_if_the_pass_stops_early(script):
     assert t["status"] == "closed" and t["spy_at_exit"] == 200.0
 
 
+@pytest.mark.parametrize("later,noted", [(timedelta(hours=1), 200.0), (timedelta(days=1), None)])
+def test_a_sell_noticed_a_day_late_gets_no_price(world, later, noted):
+    """The option was sold at Monday's prices. What the stock costs on Tuesday says nothing about that sale."""
+    world.go([call()])
+    world.ex.bid, world.ex.ask, world.ex.die_after_send = 7.9, 8.1, True
+    world.go(now=MON + timedelta(hours=1))                                      # sold, but the reply was lost
+    t = world.go(now=MON + timedelta(hours=1) + later)[0]
+    assert (t["status"], t["pnl_usd"], t.get("spot_at_exit"), t.get("spy_at_exit")) == ("closed", 290.0, noted, noted)
+
+
 # ---- summary, script, workflow ----
 
 def test_summary_arithmetic():
@@ -501,6 +513,7 @@ def test_summary_arithmetic():
     s = summarize([row(250.0), row(-150.0), row(None), {"status": "open", "direction": "up"}, {"status": "not_filled", "direction": "up"}])
     assert (s["closed"], s["winners"], s["pnl_usd"], s["return_on_cost_pct"]) == (2, 1, 100.0, 10.0)
     assert (s["open"], s["not_filled"], s["no_result"]) == (1, 1, 1)
+    assert summarize([row(None, status=x, last_bid=4.0) for x in ("open", "exiting")])["open_pnl_usd"] == -200.0
 
 
 @pytest.fixture
@@ -604,24 +617,167 @@ def test_not_being_able_to_list_positions_does_not_fail_a_pass(script, capsys):
     assert "could not read them: ConnectionError" in out and "SUMMARY" in out and "::error" not in out
 
 
-@pytest.mark.parametrize("newest,red", [("2027-01-22", False), ("2027-01-21", False), ("2027-01-20", True), (None, False)])
+@pytest.mark.parametrize("newest,red", [("2027-01-22", False), ("2027-01-21", False), ("2027-01-20", True), (None, True)])
 def test_a_daily_run_that_stopped_coming_turns_the_hourly_run_red(monkeypatch, tmp_path, newest, red):
     """MON is Jan 25: Friday's prices are normal, Thursday's mean one missed day, Wednesday's two."""
     import paper_trade as mod
     monkeypatch.setattr(mod, "SNAPSHOTS", str(tmp_path / "s.jsonl"))
     if newest:
         (tmp_path / "s.jsonl").write_text(f'{{"date": "2026-12-01"}}\n{{"date": "{newest}"}}\n{{"date": "2026-12-02"}}\n')
-    assert bool(mod.daily_run_is_missing(MON.date())) == red
+    assert bool(mod.daily_run_is_missing(MON.date(), [call(day="2027-01-19")])) == red
+    assert mod.daily_run_is_missing(MON.date(), [call(day="2027-01-21")]) is None       # calls arrive: it ran, only the prices are gone
+    if not newest:
+        assert mod.daily_run_is_missing(MON.date(), []) is None                 # a new copy of the bot, with nothing saved yet
 
 
 def test_that_alarm_reaches_the_run(script, capsys):
     mod, ex, _, mp = script
     Path("data/chain_snapshots.jsonl").write_text('{"date": "2026-12-01"}\n')
+    Path("data/predictions.jsonl").write_text(json.dumps({**call(day="2026-11-30").__dict__}) + "\n")
     mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
     with pytest.raises(SystemExit):
         mod.main()
     assert "::error title=paper trade::daily-run has saved nothing since 2026-12-01" in capsys.readouterr().out
-    assert len(ex.sent) == 1                                                    # it still trades what it has
+
+
+def test_a_damaged_line_in_the_price_file_does_not_hide_other_problems(script, capsys):
+    mod, ex, _, mp = script
+    today = date.today().isoformat()
+    Path("data/chain_snapshots.jsonl").write_text(f'{{"date": "{today}"}}\n{{"symbol": "AAPL"}}\n{{"date": "2027-01-')
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    ex.die_after_send = True
+    with pytest.raises(SystemExit):
+        mod.main()
+    out = capsys.readouterr().out
+    assert "SUMMARY" in out and "::error title=paper trade::AAPL: error ConnectionError: lost the reply" in out
+
+
+def test_unreadable_predictions_stop_the_buying_but_not_the_selling(script, capsys):
+    mod, ex, _, mp = script
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    mod.main()
+    with open("data/predictions.jsonl", "a") as f:
+        f.write('{"id": "2027-01-2')
+    ex.bid, ex.ask = 3.3, 3.5
+    with pytest.raises(SystemExit):
+        mod.main()
+    assert [s[0] for s in ex.sent] == ["buy", "sell"] and "::error title=paper trade::could not read the predictions" in capsys.readouterr().out
+
+
+def test_the_strongest_call_is_bought_first_and_55_percent_is_enough(world):
+    from trader_core.config import Config
+    c = Config()
+    c.trading_account.max_open_positions = 1
+    PaperTrader(world.ex, world.log, mode="ml", now=MON, say=world.out.append, cfg=c).run([call("KO", p=0.55), call("MSFT", p=0.7), call(p=0.6)])
+    assert [(t["symbol"], t["signal_date"]) for t in world.log.load()] == [("MSFT", "2027-01-22")]
+    world.go([call("KO", p=0.55)], now=MON + timedelta(hours=1))
+    assert [t["symbol"] for t in world.trades] == ["MSFT", "KO"]
+
+
+def test_the_strike_follows_todays_price_not_the_predictions(world):
+    world.ex.spot = 206.0                                                       # the prediction was made at 200
+    assert world.go([call()])[0]["occ_symbol"].endswith("C00205000")
+
+
+def test_a_buy_is_written_down_before_the_next_one_is_sent(world):
+    real = world.ex.place_order
+    world.ex.place_order = lambda **k: real(**k) if "AAPL" in k["contract"].occ_symbol else (_ for _ in ()).throw(KeyboardInterrupt)
+    with pytest.raises(KeyboardInterrupt):                                      # the machine dies during the second buy
+        world.go([call(p=0.7), call("MSFT")])
+    assert [(t["symbol"], t["conviction"]) for t in world.log.load()] == [("AAPL", 0.7)]
+
+
+def test_money_in_waiting_orders_counts_and_so_does_what_the_account_has(world):
+    from trader_core.config import Config
+    c = Config()
+    c.trading_account.max_capital_usd = 900
+    world.ex.fills = False
+    PaperTrader(world.ex, world.log, mode="ml", now=MON, say=world.out.append, cfg=c).run([call(), call("MSFT")])
+    assert len(world.ex.sent) == 1 and "no_buying_power" in str(world.out)      # $500 is waiting, $400 is left
+    world.ex.buying_power_usd = lambda: 499.0
+    world.go([call("NVDA")], now=MON + timedelta(hours=1))
+    assert len(world.ex.sent) == 1 and "no_buying_power" in world.out[-1]
+
+
+@pytest.mark.parametrize("bids,days,bought", [
+    ({"AAPL": 4.1}, 0, True),                       # an open trade that is $90 down is not a loss yet
+    ({"AAPL": 3.4, "KO": 7.9}, 0, False),           # a gain that is still being sold must not hide a $160 loss
+    ({"AAPL": 3.4}, 1, True),                       # yesterday's loss does not count today
+])
+def test_what_counts_against_the_daily_limit(world, bids, days, bought):
+    from trader_core.config import Config
+    world.go([call(), call("KO")])
+    c = Config()
+    c.trading_account.daily_loss_kill_switch_usd = -80
+    world.ex.get_option_quote = lambda occ: (bids.get(occ[:-15], 4.9), bids.get(occ[:-15], 4.9) + 0.1)
+    if days:
+        world.ex.bid = 3.4                                                      # sold, $160 down
+        world.go(now=MON + timedelta(hours=1))
+        world.ex.bid = 4.9
+    PaperTrader(world.ex, world.log, mode="ml", now=MON + timedelta(hours=2, days=days), say=world.out.append, cfg=c).run([call("MSFT", day="2027-01-25")])
+    assert (world.log.load()[-1]["symbol"] == "MSFT") == bought and ("daily_loss_breach" in str(world.out)) != bought
+
+
+def test_an_option_that_leaves_on_its_last_day_is_not_called_worthless(world):
+    t = world.go([call()])[0]
+    world.trades[0]["last_bid"], world.ex.held = 0, {}
+    world.log.save(world.trades)
+    assert world.go(now=datetime.fromisoformat(t["expiry"] + "T16:00:00+00:00"))[0]["status"] == "open" and world.errors     # it can still be worth something
+
+
+def test_shares_of_brk_b_mean_it_was_exercised(world):
+    t = world.go([call("BRK.B")])[0]
+    world.trades[0]["last_bid"] = 0
+    world.log.save(world.trades)
+    world.ex.held = {"BRKB": PositionSnapshot("BRKB", 100, 200.0, 200.0)}
+    assert world.go(now=datetime.fromisoformat(t["expiry"] + "T16:00:00+00:00") + timedelta(days=3))[0]["pnl_usd"] is None
+
+
+def test_an_order_edited_twice_is_followed_to_the_end(world):
+    world.ex.fills = False
+    world.go([call()])
+    o = next(iter(world.ex.orders.values()))
+    o.status, o.replaced_by = "replaced", "second"
+    world.ex.orders.update(b=OrderResult("second", "replaced", replaced_by="third"), c=OrderResult("third", "filled", 1, 5.3))
+    assert world.go(now=MON + timedelta(hours=1))[0]["entry_price"] == 5.3
+
+
+def test_a_pass_waits_20_seconds_for_its_orders_to_fill(script):
+    mod, ex, _, mp = script
+    slept = []
+    mp.setattr(mod.time, "sleep", slept.append)
+    mp.setattr(sys, "argv", ["paper_trade.py", "--execute"])
+    mod.main()
+    mod.main()                                                                  # nothing sent, so no waiting
+    assert slept == [20]
+
+
+def test_a_dry_run_reports_problems_without_turning_red(script, capsys):
+    mod, ex, _, mp = script
+    mp.setenv("ATB_ANALYST", "")                                                # an empty setting means off
+    ex.list_option_contracts = lambda *a, **k: (_ for _ in ()).throw(ConnectionError("502"))
+    mp.setattr(sys, "argv", ["paper_trade.py"])
+    mod.main()                                                                  # a red run would raise SystemExit
+    out = capsys.readouterr().out
+    assert "trading on: ml" in out and "::notice title=paper trade::AAPL" in out and "::error" not in out
+
+
+def test_an_option_we_already_sold_is_not_ours_any_more(script):
+    mod, ex, _, _ = script
+    ex.held["AAPL270219C00200000"] = PositionSnapshot("AAPL270219C00200000", 1, 5.0, 5.0)
+    row = {"occ_symbol": "AAPL270219C00200000", "status": "closed"}
+    assert "not managed" in mod.holdings(ex, [row]) and "not managed" not in mod.holdings(ex, [{**row, "status": "exiting"}])
+
+
+@pytest.mark.parametrize("broken", [dict(bid=None, ask=None), dict(oi=None)])
+def test_check_needs_an_option_with_a_price_and_open_interest(script, broken):
+    mod, ex, _, mp = script
+    for k, v in broken.items():
+        setattr(ex, k, v)
+    mp.setattr(sys, "argv", ["paper_trade.py", "--check"])
+    with pytest.raises(SystemExit) as e:
+        mod.main()
+    assert "SPY option" in str(e.value)
 
 
 def test_account_limits_bind(world):
@@ -670,7 +826,8 @@ def test_script_follows_the_ai_switch_and_turns_red_on_errors(script, capsys):
     assert e.value.code == 1 and "::error" in capsys.readouterr().out
 
 
-@pytest.mark.parametrize("when,code", [((2027, 1, 25, 16), 1), ((2027, 1, 25, 4), 0), ((2027, 1, 23, 16), 0)])
+@pytest.mark.parametrize("when,code", [((2027, 1, 25, 16), 1), ((2027, 1, 25, 13), 1), ((2027, 1, 25, 20), 1),
+                                       ((2027, 1, 25, 4), 0), ((2027, 1, 25, 21), 0), ((2027, 1, 23, 16), 0)])
 def test_a_silent_clock_is_an_alarm_only_in_market_hours(script, capsys, when, code):
     mod, ex, _, mp = script
 

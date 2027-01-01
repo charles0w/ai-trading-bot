@@ -32,6 +32,7 @@ def utc(*a):
     (utc(2027, 1, 29, 14, 30), date(2027, 1, 29)),
     (utc(2027, 1, 30, 7, 0), date(2027, 1, 29)),        # Saturday
     (utc(2027, 1, 18, 15, 0), date(2027, 1, 15)),       # a Monday holiday
+    (utc(2028, 1, 17, 15, 0), date(2028, 1, 14)),       # the first holiday of 2028
     (utc(2027, 7, 1, 13, 35), date(2027, 7, 1)),        # summer time: the bell is an hour earlier in UTC
 ])
 def test_market_day(now, day):

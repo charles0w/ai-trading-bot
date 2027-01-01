@@ -95,6 +95,39 @@ def test_an_edited_order_points_to_its_replacement(broker):
     assert broker.get_order("1").replaced_by == "2"
 
 
+def test_account_clock_and_prices_are_read_from_the_right_fields(broker):
+    account = NS(options_buying_power="900", buying_power="5000", options_trading_level=1, options_approved_level=3)
+    broker._trading.get_account, broker._trading.get_clock = lambda: account, lambda: NS(is_open=False)
+    assert (broker.buying_power_usd(), broker.options_level(), broker.market_is_open()) == (900.0, 1, False)
+    account.options_buying_power = None
+    assert broker.buying_power_usd() == 5000.0
+    broker._stock_data = NS(get_stock_latest_trade=lambda r: {"SPY": NS(price=723.5, size=3)})
+    assert broker.underlying_price("SPY") == 723.5
+    broker._trading.get_all_positions = lambda: [NS(symbol="COP", qty="0.5", avg_entry_price="120", current_price=None)]
+    assert [(p.occ_symbol, p.quantity) for p in broker.list_positions()] == [("COP", 0)]        # half a share must not crash it
+
+
+def test_a_zero_price_means_nobody_is_quoting_and_unknown_interest_stays_unknown(broker):
+    broker._option_data = NS(get_option_latest_quote=lambda r: {OCC.occ_symbol: NS(bid_price=0.0, ask_price=0.0)})
+    broker._trading.get_option_contracts = lambda r: NS(option_contracts=[NS(symbol=OCC.occ_symbol, strike_price=200.0, open_interest=None)])
+    c = broker.find_option_contract("AAPL", OCC.expiry, 200.0, "call")
+    assert (c.bid, c.ask, c.open_interest) == (None, None, None)
+
+
+def test_the_option_list_is_asked_for_near_the_price_and_in_full(broker):
+    asked = []
+    broker._trading.get_option_contracts = lambda r: asked.append(r) or NS(option_contracts=[])
+    broker.list_option_contracts("AAPL", expiration_gte=OCC.expiry, expiration_lte=OCC.expiry, option_type="put", strike_gte=184.0, strike_lte=216.0, limit=1000)
+    r = asked[0]
+    assert (r.type.value, r.strike_price_gte, r.strike_price_lte, r.limit) == ("put", "184.0", "216.0", 1000)
+
+
+def test_orders_last_one_day_and_keep_the_cents(broker):
+    broker.place_order(OCC, "buy", 1, "limit", 5.07)
+    broker.place_order(OCC, "sell", 1, "market")
+    assert [o.time_in_force.value for o in broker.sent] == ["day", "day"] and broker.sent[0].limit_price == 5.07
+
+
 def test_what_counts_as_a_standard_contract():
     from trader_core.broker.alpaca_client import _standard
     ok = lambda root, size, stock: _standard(NS(root_symbol=root, size=size), stock)  # noqa: E731
@@ -105,6 +138,8 @@ def test_what_counts_as_a_standard_contract():
 def test_a_server_that_never_answers_is_given_up_on(monkeypatch):
     """alpaca-py itself would wait forever. All three clients must stop, and an order must not look rejected."""
     import requests
+    from trader_core.broker import alpaca_client
+    assert 5 <= alpaca_client.TIMEOUT_S <= 60                                   # one pass has 15 minutes in all
     monkeypatch.setattr("trader_core.broker.alpaca_client.TIMEOUT_S", 0.1)
     with socket.create_server(("127.0.0.1", 0)) as server:                      # accepts calls, never replies
         url = f"http://127.0.0.1:{server.getsockname()[1]}"

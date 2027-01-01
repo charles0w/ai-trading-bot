@@ -28,7 +28,7 @@ from pathlib import Path
 
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(Path(__file__).resolve().parent.parent)]
 from weekly_eval import conviction_label, load_predictions, scorecard  # noqa: E402
-from trader_core.execution.risk import market_day  # noqa: E402
+from trader_core.execution.risk import US_MARKET_HOLIDAYS, market_day  # noqa: E402
 
 REPO = Path(__file__).resolve().parent.parent
 PROJ = "repos/ai-trading-bot"
@@ -51,16 +51,16 @@ def _snapshot_count(day: str) -> int:
 
 
 def missed_weekdays(existing: set[str], today: date, lookback: int = 7) -> list[str]:
-    """Weekdays in the `lookback` days before `today` that have no run note.
+    """Trading days in the `lookback` days before `today` that have no run note.
 
     Today is excluded — its note is written moments after this check. Weekends
-    are skipped, but US market holidays are not (no calendar here), so a hit is
-    "suspicious", not "broken"; the callout says so.
+    and US market holidays are skipped: a run on such a day is filed under the
+    session before it, so it never has a note of its own.
     """
     out = []
     for back in range(lookback, 0, -1):
         day = date.fromordinal(today.toordinal() - back)
-        if day.weekday() >= 5:            # Sat/Sun
+        if day.weekday() >= 5 or day in US_MARKET_HOLIDAYS:
             continue
         if day.isoformat() not in existing:
             out.append(day.isoformat())
@@ -75,10 +75,9 @@ def gap_callout(missing: list[str]) -> str:
     return (
         "\n> [!warning] Missing run note(s): " + days + "\n"
         "> No daily-run mirrored for these weekdays. Most likely a dropped\n"
-        "> GitHub `schedule:` trigger — or a market holiday, which is not\n"
-        "> checked here. Predictions and chain snapshots for a missed day are\n"
-        "> **not backfillable**; re-running the workflow later cannot recover\n"
-        "> them.\n"
+        "> GitHub `schedule:` trigger; market holidays are already left out.\n"
+        "> Predictions and chain snapshots for a missed day are **not\n"
+        "> backfillable**; re-running the workflow later cannot recover them.\n"
     )
 
 

@@ -78,6 +78,7 @@ jobs:
         run: python scripts/grade.py
 
       - name: Scan for PEAD candidates
+        timeout-minutes: 10         # it only prints a list; when Yahoo or Finnhub hangs, leave the brain its time
         run: python scripts/scan.py
 
       # !cancelled(): a problem in grading or in the scan must not cost the day's predictions and option
@@ -143,8 +144,9 @@ jobs:
       # data is unrecoverable — chain snapshots cannot be backfilled). Not
       # swallowed, so a missing secret or a dashboard outage turns the run red
       # instead of exiting 0 with a silently stale feed, which is exactly how
-      # this went unnoticed before 2026-08-13.
+      # this went unnoticed before 2026-08-13. !cancelled(): a failed vault push must not cost the report.
       - name: Report to ceos-enterprise dashboard
+        if: ${{ !cancelled() }}
         run: python scripts/report.py
 
       # Three runs in December 2026 began hours before the market opened and saved no prices. Nothing said so.

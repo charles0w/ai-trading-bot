@@ -90,15 +90,18 @@ def main() -> None:
     if args.with_scan:
         from atb.universe import LIQUID
         today = market_day()
-        cal = provider.earnings_calendar(today - timedelta(days=8), today)
+        try:
+            cal, problem = provider.earnings_calendar(today - timedelta(days=8), today), "came back empty"
+        except Exception as e:      # the stocks we always follow can still be saved
+            cal, problem = [], f"failed: {type(e).__name__}: {str(e)[:80]}"
         if not cal:
-            lost.append("everyone who reported (the earnings calendar came back empty)")
+            lost.append(f"everyone who reported (the earnings calendar {problem})")
         reporters = sorted({it["symbol"] for it in cal
                             if it.get("symbol") in LIQUID and it.get("epsActual") is not None})
         late = sorted({it["symbol"] for it in cal if it.get("symbol") in LIQUID and it["symbol"] not in reporters
                        and (it.get("date") or "9") <= (today - timedelta(days=3)).isoformat()})
         if late:        # the trading window is 5 days, so these are about to be missed
-            print(f"::warning title=no result yet::Due to report 3 or more days ago, but Finnhub shows no earnings: {', '.join(late)}")
+            print(f"::warning title=no result yet (nothing to do)::Due to report 3 or more days ago, but Finnhub shows no earnings: {', '.join(late)}")
         added = [s for s in reporters if s not in symbols]
         if added:
             print(f"(scan: +{len(added)} recent reporters: {','.join(added)})")

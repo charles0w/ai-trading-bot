@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import http.client
 import io
 import statistics
 import time
@@ -122,7 +123,10 @@ def test_latest_price_falls_back_to_price_provider_when_quote_fails():
 
 # --- busy weeks: the call limit and the row limit ---
 
-@pytest.mark.parametrize("problem", [429, 503, None])
+HANG_UPS = [http.client.RemoteDisconnected("no reply"), http.client.IncompleteRead(b"{"), b"<html>back soon</html>"]
+
+
+@pytest.mark.parametrize("problem", [429, 503, None, *HANG_UPS])
 def test_waits_for_the_call_limit_to_reset(monkeypatch, problem):
     """Finnhub answers 429 until the minute is over. Giving up sooner silently loses the stock for the day."""
     clock = [0.0]
@@ -130,6 +134,10 @@ def test_waits_for_the_call_limit_to_reset(monkeypatch, problem):
 
     def urlopen(req, timeout):
         if clock[0] < reset:
+            if isinstance(problem, bytes):
+                return io.BytesIO(problem)
+            if isinstance(problem, Exception):
+                raise problem
             raise urllib.error.HTTPError(req.full_url, problem, "", {}, None) if problem else urllib.error.URLError("no route")
         return io.BytesIO(b'{"c": 5}')
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
@@ -139,7 +147,7 @@ def test_waits_for_the_call_limit_to_reset(monkeypatch, problem):
     reset = float("inf")                    # a real outage must end before the 30-minute job limit, for all stocks together
     p, start = FinnhubProvider(api_key="t"), clock[0]
     for _ in range(40):
-        with pytest.raises(urllib.error.URLError):
+        with pytest.raises((OSError, http.client.HTTPException, ValueError)):
             p._http_fetch("/quote", {})
     assert clock[0] - start <= 600
 
@@ -165,3 +173,18 @@ def test_calendar_asks_again_for_days_that_were_cut_off():
     got = FinnhubProvider(api_key="t", fetch_json=fetch).earnings_calendar(date(2026, 11, 1), date(2026, 11, 6))
     assert sorted(r["symbol"] for r in got) == sorted(r["symbol"] for r in rows)      # all of them, none twice
     assert len(calls) <= 5
+
+
+@pytest.mark.parametrize("busiest", ["2026-11-04", "2026-11-06"])
+def test_a_day_that_fills_a_whole_reply_does_not_hide_the_days_before_it(busiest):
+    days = [f"2026-11-{d:02d}" for d in (2, 3, 4, 5, 6)]
+    rows = [{"date": d, "symbol": f"{i}-{d[-1]}"} for d in reversed(days) for i in range(9 if d == busiest else 3)]
+    got = FinnhubProvider(api_key="t", fetch_json=lambda path, q: {
+        "earningsCalendar": [r for r in rows if q["from"] <= r["date"] <= q["to"]][:7]}).earnings_calendar(date(2026, 11, 1), date(2026, 11, 6))
+    assert {r["date"] for r in got} == set(days)
+
+
+def test_an_empty_second_reply_does_not_remove_what_the_first_one_had():
+    replies = [[{"date": "2026-11-03", "symbol": "B"}, {"date": "2026-11-02", "symbol": "A"}], []]
+    p = FinnhubProvider(api_key="t", fetch_json=lambda path, q: {"earningsCalendar": replies.pop(0)})
+    assert [r["symbol"] for r in p.earnings_calendar(date(2026, 11, 1), date(2026, 11, 3))] == ["B", "A"]

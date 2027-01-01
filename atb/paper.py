@@ -236,7 +236,7 @@ class PaperTrader:
         if reason is None:
             self.say(f"  hold    {t['occ_symbol']}: {(mark / t['entry_price'] - 1) * 100:+.0f}%")
             return
-        t["exit_reason"] = reason                         # survives a lost reply
+        t.update(exit_reason=reason, sell_sent_at=self._stamp())        # survives a lost reply
         self.broker.place_order(contract=held[t["occ_symbol"]], side="sell", quantity=t["qty"],
                                 order_type="market", client_order_id=cid)
         # Count the attempt only once the order exists. If sending fails half way, the next pass
@@ -371,9 +371,11 @@ class PaperTrader:
         """SPY's price for trades opened in this pass, the stock's and SPY's for trades closed in it.
         Call it last: every order is sent and saved by then, so a lookup that fails leaves a gap in
         the report and nothing else. Gaps are not filled later, when the price would be wrong.
-        A close with no known result gets none: after a stock split the price would look like a crash."""
+        A close with no known result gets none: after a stock split the price would look like a crash.
+        Nor does a sell from an earlier day that this pass only found out about: the stock has moved since."""
         opened = [t for t in self.trades if t["submitted_at"] == self._stamp()]
-        closed = [t for t in self.trades if t.get("closed_at") == self._stamp() and t.get("pnl_usd") is not None]
+        closed = [t for t in self.trades if t.get("closed_at") == self._stamp() and t.get("pnl_usd") is not None
+                  and (t["exit_reason"] == "expired" or t.get("sell_sent_at", "")[:10] == self._stamp()[:10])]
         if not opened and not closed:
             return
         spy = self.broker.underlying_price("SPY")       # None if the lookup fails
