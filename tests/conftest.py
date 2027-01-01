@@ -90,7 +90,7 @@ class FakeBroker(Broker):
         )
 
     def place_order(self, *, contract, side, quantity, order_type, limit_price=None,
-                    time_in_force="day"):
+                    time_in_force="day", client_order_id=None):
         self.placed.append(dict(occ=contract.occ_symbol, side=side, qty=quantity,
                                 order_type=order_type, limit_price=limit_price))
         return self._result(self._seq[0])

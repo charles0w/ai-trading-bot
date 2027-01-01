@@ -82,6 +82,7 @@ async def execute_entry(
         quantity=sizing.contracts,
         order_type=cfg.execution.entry_order_type,
         limit_price=limit_price,
+        client_order_id=client_oid,
     )
 
     order_id = store.insert_order(

@@ -15,7 +15,7 @@
 #   2. Test manually: Actions tab -> "daily-run" -> Run workflow.
 #   3. When a few dry runs look right, uncomment the `schedule:` block below.
 #   4. To place paper orders: repo Settings -> Variables -> ATB_EXECUTE = 1
-#      (variable, not secret — mirrors the plist's ATB_EXECUTE convention).
+#      (read by paper-trade.yml, which also closes positions; this job never trades).
 #   5. Disable the Mac launchd job so there is exactly ONE canonical daily
 #      writer:  launchctl unload ~/Library/LaunchAgents/com.charles.atb-daily.plist
 #
@@ -46,8 +46,7 @@ jobs:
       FINNHUB_API_KEY: ${{ secrets.FINNHUB_API_KEY }}
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
       CEOS_REPORT_SECRET: ${{ secrets.CEOS_REPORT_SECRET }}
-      ATB_EXECUTE: ${{ vars.ATB_EXECUTE || '0' }}
-      # off = ML only: no AI key, no cost, predictions logged and graded, no trades.
+      # off = ML only: no AI key, no cost, predictions logged and graded.
       # Turn the analyst on with: repo Settings -> Variables -> ATB_ANALYST = anthropic
       ATB_ANALYST: ${{ vars.ATB_ANALYST || 'off' }}
       PYTHONIOENCODING: utf-8
@@ -78,16 +77,12 @@ jobs:
       - name: Scan for PEAD candidates
         run: python scripts/scan.py
 
-      - name: Run the brain (dry run unless ATB_EXECUTE=1)
+      - name: Run the brain (predictions only; paper-trade.yml places the orders)
         run: |
           # --with-scan appends recent liquid reporters (the actual PEAD
           # candidates) to the default universe; without it the automation
           # only ever evaluates 9 mega-caps and misses the strategy.
-          if [ "$ATB_EXECUTE" = "1" ]; then
-            python scripts/run_once.py --with-scan --execute
-          else
-            python scripts/run_once.py --with-scan
-          fi
+          python scripts/run_once.py --with-scan
 
       - name: Commit prediction log + chain snapshots back to main
         run: |
@@ -98,8 +93,13 @@ jobs:
             echo "No prediction/snapshot changes to commit."
           else
             git commit -m "daily-run: predictions + chain snapshots $(date -u '+%Y-%m-%d')"
-            git pull --rebase origin main
-            git push origin main
+            # paper-trade.yml pushes to main too, so retry instead of losing the data to a race.
+            for i in 1 2 3 4 5; do
+              git pull --rebase origin main && git push origin main && break
+              git rebase --abort 2>/dev/null || true
+              if [ "$i" = 5 ]; then echo "::error::Could not push to main."; exit 1; fi
+              sleep $((i * 5))
+            done
           fi
 
       - name: Mirror into the vault (obi-secondbrain)

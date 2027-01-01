@@ -90,8 +90,8 @@ def parse_thesis(raw: str) -> Thesis:
 class NoAnalyst:
     """Stand-in when the AI layer is switched off (ATB_ANALYST=off, the default).
 
-    Always flat, so it is never logged as a call and can never agree with the ML signal:
-    the bot keeps logging and grading ML predictions but places no trades."""
+    Always flat, so it is never logged as a call and can never agree with the ML signal.
+    The bot keeps logging and grading ML predictions, and atb/paper.py trades those alone."""
 
     def analyze(self, fv: FeatureVector) -> Thesis:
         return Thesis("flat", 0.0, "", meta={"off": True})

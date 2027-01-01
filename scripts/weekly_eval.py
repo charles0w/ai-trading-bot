@@ -26,6 +26,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 PRED = REPO / "data" / "predictions.jsonl"
+TRADES = REPO / "data" / "paper_trades.jsonl"
 OUT_DIR = REPO / "evals"
 MODEL = "claude-sonnet-4-6"
 STALL_DAYS = 25     # longest normal gap between earnings waves since 2023 was 23 days
@@ -111,6 +112,24 @@ def scorecard(rows: list[dict]) -> dict:
         "newest_entry": newest,
         "days_since_newest_entry": days_stale,
     }
+
+
+def paper_section() -> str:
+    """Real paper fills, spread included. The harsher and more honest half of the report."""
+    sys.path.insert(0, str(REPO))
+    from atb.paper import TradeLog, summarize
+    trades = TradeLog(TRADES).load()
+    if not trades:
+        return "No paper trades yet."
+    s = summarize(trades)
+    if not s["closed"]:
+        return (f"{s['open']} open (${s['open_pnl_usd']:+,.0f} if sold now), none closed yet. "
+                f"{s['not_filled']} order(s) never filled.")
+    return (f"| Closed | Winners | Profit/loss | Return on money spent | Calls / puts | Open (if sold now) | Never filled | No result |\n"
+            f"|---|---|---|---|---|---|---|---|\n"
+            f"| {s['closed']} | {s['winners']} | ${s['pnl_usd']:+,.0f} | {s['return_on_cost_pct']:+.1f}% | "
+            f"{s['calls']} / {s['puts']} | {s['open']} (${s['open_pnl_usd']:+,.0f}) | {s['not_filled']} | {s['no_result']} |\n\n"
+            + ("Fewer than 30 closed trades: too few to judge.\n" if s["closed"] < 30 else ""))
 
 
 def stall_warning(card: dict) -> str:
@@ -199,6 +218,10 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 | Component | Graded | Hit rate | Always-up on same rows | Mean return |
 |---|---|---|---|---|
 {comp_rows}
+
+## Paper trades
+
+{paper_section()}
 """
 
 

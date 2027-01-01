@@ -45,3 +45,14 @@ def test_no_ai_mode_never_contacts_anthropic(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "dead-key")
     monkeypatch.setitem(sys.modules, "anthropic", None)      # any import attempt would fail
     assert we.narrative({}).startswith("_(AI summary is off.")
+
+
+def test_paper_trades_are_reported_with_a_small_sample_warning(monkeypatch, tmp_path):
+    import json
+    f = tmp_path / "t.jsonl"
+    monkeypatch.setattr(we, "TRADES", f)
+    assert we.paper_section() == "No paper trades yet."
+    f.write_text("".join(json.dumps({"status": "closed", "pnl_usd": p, "entry_price": 5.0, "qty": 1, "direction": "up"}) + "\n" for p in (250, -150)))
+    out = we.paper_section()
+    assert "| 2 | 1 | $+100 | +10.0% | 2 / 0 | 0 ($+0) |" in out and "too few to judge" in out
+    assert "## Paper trades" in we.render(we.scorecard([_row(3)]), "ok")

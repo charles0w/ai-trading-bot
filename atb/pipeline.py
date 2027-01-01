@@ -163,7 +163,7 @@ def run_symbol(
         open_exposure_usd=_open_exposure_usd(store),
         config_trading_account=cfg.trading_account, config_market=cfg.market,
         signal_age_seconds=0,
-        spread_pct=contract.spread_pct if hasattr(contract, "spread_pct") else None,
+        spread_pct=contract.spread_pct, open_interest=contract.open_interest,
     )
     if not ok:
         _set_stage(predlog, pred, f"risk_rejected:{why}")

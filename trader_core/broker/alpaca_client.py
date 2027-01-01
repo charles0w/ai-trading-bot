@@ -33,6 +33,20 @@ def make_occ_symbol(underlying: str, expiry: date, option_type: str, strike: flo
     return f"{underlying.upper()}{expiry.strftime('%y%m%d')}{ot}{strike_int:08d}"
 
 
+def _status(value) -> str:
+    """"filled", "canceled", ... from alpaca-py's enum.
+
+    str(OrderStatus.FILLED) is "OrderStatus.FILLED", so comparing str(order.status).lower()
+    with "filled" never matched: a filled order looked unfilled and was forgotten."""
+    return str(getattr(value, "value", value)).lower()
+
+
+def _standard(c, underlying: str) -> bool:
+    """False for contracts a split or merger adjusted (root AAPL1, or not 100 shares)."""
+    return (getattr(c, "root_symbol", None) in (None, underlying.upper().replace(".", ""))
+            and str(getattr(c, "size", None) or "100") == "100")
+
+
 class AlpacaBroker(Broker):
     name = "alpaca_paper"
 
@@ -49,6 +63,7 @@ class AlpacaBroker(Broker):
         self._trading = TradingClient(api_key, api_secret, paper=paper)
         self._option_data = OptionHistoricalDataClient(api_key, api_secret)
         self._GetOptionContractsRequest = GetOptionContractsRequest
+        self._keys, self._stock_data = (api_key, api_secret), None
 
     # --- account --------------------------------------------------------
 
@@ -74,13 +89,9 @@ class AlpacaBroker(Broker):
             status=AssetStatus.ACTIVE,
             limit=10,
         )
-        try:
-            resp = self._trading.get_option_contracts(req)
-        except Exception:
-            log.exception("get_option_contracts failed")
-            return None
+        resp = self._trading.get_option_contracts(req)      # a failure is raised, never "no contract"
 
-        contracts = getattr(resp, "option_contracts", []) or []
+        contracts = [c for c in (getattr(resp, "option_contracts", []) or []) if _standard(c, underlying)]
         if not contracts:
             log.warning("No contract found for %s %s %s %s",
                         underlying, expiry, strike, option_type)
@@ -90,16 +101,18 @@ class AlpacaBroker(Broker):
         exact = [c for c in contracts if float(c.strike_price) == strike]
         chosen = exact[0] if exact else contracts[0]
 
-        mark = self.get_option_mark(chosen.symbol)
+        bid, ask = self.get_option_quote(chosen.symbol)
+        oi = getattr(chosen, "open_interest", None)
         return OptionContract(
             occ_symbol=chosen.symbol,
             underlying=underlying.upper(),
             option_type=option_type,
             strike=float(chosen.strike_price),
             expiry=expiry,
-            last=mark,
-            bid=mark,
-            ask=mark,
+            last=(bid + ask) / 2 if bid and ask else ask,
+            bid=bid,
+            ask=ask,
+            open_interest=int(float(oi)) if oi not in (None, "") else None,
         )
 
     def list_option_contracts(
@@ -119,13 +132,11 @@ class AlpacaBroker(Broker):
             kwargs["strike_price_gte"] = str(strike_gte)
         if strike_lte is not None:
             kwargs["strike_price_lte"] = str(strike_lte)
-        try:
-            resp = self._trading.get_option_contracts(self._GetOptionContractsRequest(**kwargs))
-        except Exception:
-            log.exception("list_option_contracts failed")
-            return []
+        resp = self._trading.get_option_contracts(self._GetOptionContractsRequest(**kwargs))
         out = []
         for c in (getattr(resp, "option_contracts", []) or []):
+            if not _standard(c, underlying):
+                continue
             exp = c.expiration_date
             if isinstance(exp, str):
                 exp = date.fromisoformat(exp)
@@ -135,19 +146,38 @@ class AlpacaBroker(Broker):
             ))
         return out
 
+    def get_option_quote(self, occ_symbol: str) -> tuple[float | None, float | None]:
+        """(bid, ask); None for a side nobody is quoting. A failed request is raised: an outage
+        must not look like an option nobody wants."""
+        from alpaca.data.requests import OptionLatestQuoteRequest
+        req = OptionLatestQuoteRequest(symbol_or_symbols=[occ_symbol])
+        q = self._option_data.get_option_latest_quote(req).get(occ_symbol)
+        if not q:
+            return None, None
+        return (float(q.bid_price) if q.bid_price else None, float(q.ask_price) if q.ask_price else None)
+
     def get_option_mark(self, occ_symbol: str) -> float | None:
+        bid, ask = self.get_option_quote(occ_symbol)
+        return (bid + ask) / 2 if bid and ask else ask
+
+    def options_level(self) -> int:
+        """2 or higher is needed to buy calls and puts."""
+        return int(self._trading.get_account().options_trading_level or 0)
+
+    def market_is_open(self) -> bool:
+        return bool(self._trading.get_clock().is_open)      # knows holidays and half days
+
+    def underlying_price(self, symbol: str) -> float | None:
         try:
-            from alpaca.data.requests import OptionLatestQuoteRequest
-            req = OptionLatestQuoteRequest(symbol_or_symbols=[occ_symbol])
-            resp = self._option_data.get_option_latest_quote(req)
-            q = resp.get(occ_symbol)
-            if q and q.bid_price and q.ask_price:
-                return (float(q.bid_price) + float(q.ask_price)) / 2
-            if q and q.ask_price:
-                return float(q.ask_price)
+            from alpaca.data.historical.stock import StockHistoricalDataClient
+            from alpaca.data.requests import StockLatestTradeRequest
+            if self._stock_data is None:
+                self._stock_data = StockHistoricalDataClient(*self._keys)
+            t = self._stock_data.get_stock_latest_trade(StockLatestTradeRequest(symbol_or_symbols=[symbol]))
+            return float(t[symbol].price)
         except Exception:
-            log.exception("get_option_mark failed for %s", occ_symbol)
-        return None
+            log.exception("underlying_price failed for %s", symbol)
+            return None
 
     # --- orders ---------------------------------------------------------
 
@@ -159,11 +189,15 @@ class AlpacaBroker(Broker):
         order_type: str,
         limit_price: float | None = None,
         time_in_force: str = "day",
+        client_order_id: str | None = None,
     ) -> OrderResult:
         from alpaca.trading.requests import LimitOrderRequest, MarketOrderRequest
-        from alpaca.trading.enums import OrderSide, TimeInForce
+        from alpaca.trading.enums import OrderSide, PositionIntent, TimeInForce
 
         side_enum = OrderSide.BUY if side == "buy" else OrderSide.SELL
+        # This system only ever buys options and sells what it bought. Saying so makes Alpaca
+        # reject a stray second sell instead of opening a short position.
+        intent = PositionIntent.BUY_TO_OPEN if side == "buy" else PositionIntent.SELL_TO_CLOSE
         tif = {
             "day": TimeInForce.DAY,
             "gtc": TimeInForce.GTC,
@@ -179,6 +213,8 @@ class AlpacaBroker(Broker):
                 side=side_enum,
                 time_in_force=tif,
                 limit_price=round(limit_price, 2),
+                client_order_id=client_order_id,
+                position_intent=intent,
             )
         else:
             req = MarketOrderRequest(
@@ -186,26 +222,43 @@ class AlpacaBroker(Broker):
                 qty=quantity,
                 side=side_enum,
                 time_in_force=tif,
+                client_order_id=client_order_id,
+                position_intent=intent,
             )
 
-        order = self._trading.submit_order(req)
-        return OrderResult(
-            broker_order_id=str(order.id),
-            status=str(order.status).lower(),
-            filled_qty=int(order.filled_qty or 0),
-            avg_fill_price=float(order.filled_avg_price) if order.filled_avg_price else None,
-            raw={"alpaca_order_id": str(order.id)},
-        )
+        return self._order_result(self._trading.submit_order(req))
 
-    def get_order(self, broker_order_id: str) -> OrderResult:
-        order = self._trading.get_order_by_id(broker_order_id)
+    @staticmethod
+    def _order_result(order) -> OrderResult:
         return OrderResult(
             broker_order_id=str(order.id),
-            status=str(order.status).lower(),
-            filled_qty=int(order.filled_qty or 0),
+            status=_status(order.status),
+            filled_qty=int(float(order.filled_qty or 0)),
             avg_fill_price=float(order.filled_avg_price) if order.filled_avg_price else None,
             raw={"status": str(order.status)},
+            symbol=getattr(order, "symbol", None), client_order_id=getattr(order, "client_order_id", None),
+            replaced_by=str(order.replaced_by) if getattr(order, "replaced_by", None) else None,
         )
+
+    def recent_orders(self, prefix: str, since) -> list[OrderResult]:
+        from alpaca.trading.enums import QueryOrderStatus
+        from alpaca.trading.requests import GetOrdersRequest
+        found = self._trading.get_orders(GetOrdersRequest(status=QueryOrderStatus.ALL, after=since, limit=500))
+        return [self._order_result(o) for o in found if (o.client_order_id or "").startswith(prefix)]
+
+    def get_order(self, broker_order_id: str) -> OrderResult:
+        return self._order_result(self._trading.get_order_by_id(broker_order_id))
+
+    def find_order_by_client_id(self, client_order_id: str) -> OrderResult | None:
+        """The order we already sent under this id, or None. Any other failure is raised:
+        "could not check" must never be read as "not sent"."""
+        from alpaca.common.exceptions import APIError
+        try:
+            return self._order_result(self._trading.get_order_by_client_id(client_order_id))
+        except APIError as e:
+            if getattr(e, "status_code", None) == 404:
+                return None
+            raise
 
     def cancel_order(self, broker_order_id: str) -> None:
         try:
@@ -231,7 +284,7 @@ class AlpacaBroker(Broker):
     def _snapshot(pos, *, occ_symbol: str | None = None) -> PositionSnapshot:
         return PositionSnapshot(
             occ_symbol=occ_symbol or str(pos.symbol),
-            quantity=int(pos.qty),
+            quantity=int(float(pos.qty)),       # a fractional share elsewhere in the account must not crash us
             entry_price=float(pos.avg_entry_price),
             mark_price=float(pos.current_price) if pos.current_price else None,
         )
