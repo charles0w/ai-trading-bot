@@ -77,6 +77,9 @@ closes what should be closed, then opens new trades.
   Actions → daily-run. If the last run is red, open it and read the error. If not, press Run workflow,
   but only after the close (1:20 pm in California) and before 9 pm there. Without it there are no new calls to trade.
 - **Check the account without trading:** Actions → paper-trade → Run workflow, leaving the box ticked.
+- **Two tests on funds:** the same job then trades two simple rules, SPY after a dip and bonds at month end.
+  `ATB_DIP` = `off` and `ATB_BONDS` = `off` stop them. What they are, how little they prove, and what to do after
+  selling their shares by hand: [docs/fund-rules.md](../docs/fund-rules.md).
 - **"Not managed by the bot":** the check, and every pass while the market is open, lists what the account
   holds, shares included. Anything with this label is not in the bot's records. It never sells it, and leaves
   that stock alone until you close it by hand.

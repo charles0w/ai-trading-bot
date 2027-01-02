@@ -88,6 +88,8 @@ def test_recent_orders_finds_ours_by_name(broker):
     found = broker.recent_orders("atb-buy-", datetime(2027, 1, 20, tzinfo=timezone.utc))
     assert [(x.client_order_id, x.symbol) for x in found] == [("atb-buy-AAPL-2027-01-25", OCC.occ_symbol)]
     assert (asked[0].status.value, asked[0].limit, asked[0].after) == ("all", 500, datetime(2027, 1, 20, tzinfo=timezone.utc))
+    assert asked[0].symbols is None
+    assert len(broker.recent_orders("", datetime(2027, 1, 20, tzinfo=timezone.utc), "SPY")) == 3 and asked[1].symbols == ["SPY"]
 
 
 def test_an_edited_order_points_to_its_replacement(broker):
@@ -151,3 +153,56 @@ def test_a_server_that_never_answers_is_given_up_on(monkeypatch):
         monkeypatch.setattr("alpaca.data.historical.stock.StockHistoricalDataClient",
                             partial(StockHistoricalDataClient, url_override=url))
         assert b.underlying_price("SPY") is None
+        with pytest.raises(requests.exceptions.ReadTimeout):                    # no prices is an error here, not "no news"
+            b.daily_bars("SPY", datetime(2026, 1, 1, tzinfo=timezone.utc))
+
+
+# ---- shares, for the two tests on funds ----
+
+def test_share_orders_are_plain_day_market_orders(broker):
+    """position_intent is for options. On shares it must be left out."""
+    o = broker.place_share_order("SPY", "buy", 14, "a")
+    broker.place_share_order("SPY", "sell", 14, "b")
+    buy, sell = broker.sent
+    assert (buy.symbol, buy.qty, buy.side, buy.client_order_id) == ("SPY", 14, OrderSide.BUY, "a")
+    assert (sell.symbol, sell.qty, sell.side, sell.client_order_id) == ("SPY", 14, OrderSide.SELL, "b")
+    for r in broker.sent:
+        assert (r.type.value, r.time_in_force.value) == ("market", "day") and "position_intent" not in r.to_request_fields()
+    assert o.status == "filled" and o.filled_at is None
+
+
+def test_an_order_for_the_closing_auction(broker):
+    broker.place_share_order("TLT", "sell", 113, "c", at_close=True)
+    asked = broker.sent[0].to_request_fields()
+    assert {k: getattr(v, "value", v) for k, v in asked.items()} == {
+        "symbol": "TLT", "qty": 113, "side": "sell", "type": "market", "time_in_force": "cls", "client_order_id": "c"}
+
+
+def test_the_side_and_the_times_of_an_order_are_kept(broker):
+    sent, filled = (datetime(2027, 1, 25, 16, 0, s, tzinfo=timezone.utc) for s in (1, 3))
+    broker._trading.get_order_by_id = lambda i: NS(id=i, status=OrderStatus.FILLED, filled_qty="14", filled_avg_price="700.5",
+                                                   side=OrderSide.SELL, submitted_at=sent, filled_at=filled)
+    o = broker.get_order("1")
+    assert (o.side, o.submitted_at, o.filled_at) == ("sell", sent, filled)
+
+
+def test_daily_bars_are_official_split_adjusted_and_dated_in_new_york(broker):
+    asked = []
+
+    def bar(t, o, c): return {"t": t, "o": o, "h": 1, "l": 1, "c": c, "v": 1, "n": 1, "vw": 1}
+
+    def answer(method, url, params, **k):                                       # the last step before the network
+        asked.append((url, params))
+        bars = {"SPY": [bar("2027-01-21T05:00:00Z", 690.0, 695.5), bar("2027-07-21T04:00:00Z", 700.0, 701.5)]}      # midnight in New York
+        return NS(raise_for_status=lambda: None, text="x", json=lambda: {"bars": bars if len(asked) == 1 else {}, "next_page_token": None})
+    broker._stock_data = StockHistoricalDataClient("k", "s")
+    broker._stock_data._session.request = answer
+    start = datetime(2025, 2, 24, tzinfo=timezone.utc)
+    assert broker.daily_bars("SPY", start) == [(date(2027, 1, 21), 690.0, 695.5), (date(2027, 7, 21), 700.0, 701.5)]
+    url, p = asked[0]
+    assert url.endswith("/stocks/bars") and [str(p[k]) for k in ("symbols", "timeframe")] == ["SPY", "1Day"]
+    assert (p["adjustment"], p["feed"], p["start"][:10]) == ("split", "sip", "2025-02-24")
+    # A free account is refused anything from the last 15 minutes.
+    age = datetime.now(timezone.utc) - datetime.fromisoformat(p["end"])
+    assert 15 * 60 < age.total_seconds() < 20 * 60
+    assert broker.daily_bars("SPY", start) == []

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timedelta
 
 from trader_core.config import MarketCfg, TradingAccountCfg
-from trader_core.execution.risk import PT, RiskState, approve, in_trading_window
+from trader_core.execution.risk import PT, US_MARKET_HOLIDAYS, RiskState, approve, in_trading_window
 
 WEEKDAY_OPEN = datetime(2026, 6, 16, 9, 0, tzinfo=PT)   # Tue, within window, not a holiday
 
@@ -67,3 +67,9 @@ def test_open_interest_too_low():
 
 def test_weekend_not_in_window():
     assert not in_trading_window(datetime(2026, 6, 20, 9, 0, tzinfo=PT), "06:30", "12:55")
+
+
+def test_the_holiday_list_reaches_a_year_ahead():
+    """Fails on purpose once the list gets old. Without a holiday in it, the bots take the day after for a day
+    with missing prices. Add the days from the NYSE's holiday page."""
+    assert max(US_MARKET_HOLIDAYS) > date.today() + timedelta(days=365), "add the next years to US_MARKET_HOLIDAYS in trader_core/execution/risk.py"

@@ -2,6 +2,8 @@
 #
 # Predictions come from daily-run.yml. This job turns the strong, fresh ones into trades.
 # On/off: repo Settings -> Variables -> ATB_EXECUTE = 1. Anything else is a dry run.
+# The same job then runs two tests on funds (docs/fund-rules.md): SPY dips, off with ATB_DIP = off, and bonds at
+# month end, off with ATB_BONDS = off. Anything but "on" stops them.
 # Pause new trades but keep managing open ones: commit an empty file at data/paused.flag
 # (git add -f).
 #
@@ -38,6 +40,8 @@ jobs:
       ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
       ATB_EXECUTE: ${{ vars.ATB_EXECUTE || '0' }}
       ATB_ANALYST: ${{ vars.ATB_ANALYST || 'off' }}
+      ATB_DIP: ${{ vars.ATB_DIP || 'on' }}
+      ATB_BONDS: ${{ vars.ATB_BONDS || 'on' }}
     steps:
       # ref: main, not the commit that triggered us. A delayed run would otherwise start from a
       # trade history that is missing the last pass.
@@ -66,17 +70,24 @@ jobs:
       - name: Commit the trade history
         if: always()
         run: |
-          [ -f data/paper_trades.jsonl ] || { echo "no trades yet"; exit 0; }
           git config user.name "atb-paper-bot"
           git config user.email "actions@users.noreply.github.com"
-          git add -f data/paper_trades.jsonl
-          if git diff --cached --quiet; then echo "no changes"; exit 0; fi
-          git commit -m "paper-trade: $(date -u '+%Y-%m-%d %H:%M') UTC"
+          # One commit per file, the option trades first. See the rebase below.
+          new=""
+          for f in data/paper_trades.jsonl data/dip_trades.jsonl data/bond_trades.jsonl; do
+            [ -f "$f" ] || continue
+            git add -f "$f"
+            git diff --cached --quiet || { git commit -m "paper-trade: $(date -u '+%Y-%m-%d %H:%M') UTC"; new=1; }
+          done
+          [ -n "$new" ] || { echo "nothing new to save"; exit 0; }
           # The step runs with `bash -e`: a failed pull must not end the loop.
+          # The rebase stops if somebody edited one of these files by hand during this pass. If it was not the
+          # option trades, they are already on top of main, so push them from there before giving up. What is
+          # not saved the next pass asks the broker for.
           for i in 1 2 3 4 5; do
             git push origin main && exit 0
             sleep $((i * 5))
-            git pull --rebase origin main || git rebase --abort || true
+            git pull --rebase origin main || { git push origin HEAD:main; git rebase --abort; } || true
           done
           echo "::error::Could not save the trade history."
           exit 1

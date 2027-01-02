@@ -32,6 +32,8 @@ from atb.eval.grading import OVERDUE_DAYS, directional_return_pct  # noqa: E402
 PRED = REPO / "data" / "predictions.jsonl"
 SNAPS = REPO / "data" / "chain_snapshots.jsonl"
 TRADES = REPO / "data" / "paper_trades.jsonl"
+DIPS = REPO / "data" / "dip_trades.jsonl"
+BONDS = REPO / "data" / "bond_trades.jsonl"
 OUT_DIR = REPO / "evals"
 MODEL = "claude-sonnet-4-6"
 STALL_DAYS = 25     # longest normal gap between earnings waves since 2023 was 23 days
@@ -243,6 +245,43 @@ def in_shares(trades: list[dict]) -> str:
             + note + left_out)
 
 
+def fund_trades(path: Path) -> tuple[str, list[dict], str]:
+    """A paper test on a fund: (its trades counted, those with our result and the rule's, how many closed ones lack one)"""
+    from atb.paper import LIVE
+    rows = _rows(path)
+    closed = [r for r in rows if r["status"] == "closed"]
+    done = [r for r in closed if r.get("result_pct") is not None and r.get("rule_pct") is not None]
+    missed, unfilled, live = (sum(r["status"] in s for r in rows) for s in (["missed"], ["not_filled"], LIVE))
+    left_out = f" {len(closed) - len(done)} closed trade(s) left out: a price is missing or not known yet." if len(done) < len(closed) else ""
+    return f"{len(closed)} trades closed, {missed} missed, {unfilled} not filled, {live} open.", done, left_out
+
+
+def dip_section() -> str:
+    """The second paper test, on SPY shares (atb/dip.py), in one paragraph."""
+    from atb.dip import USUAL_DAY_PCT
+    from atb.paper import sessions_since
+    (counts, done, left_out), day = fund_trades(DIPS), lambda when: date.fromisoformat(when[:10])
+    out = f"\n\n### SPY dip test\n\n{counts}"
+    if done:
+        ours, at_opens, usual = (statistics.mean(x) for x in zip(*(
+            (r["result_pct"], r["rule_pct"], USUAL_DAY_PCT * sessions_since(day(r["entry_at"]), day(r["exit_at"]))) for r in done)))
+        out += (f" Average per trade: {ours:+.2f}% for us, {at_opens:+.2f}% for the rule at the official opens, "
+                f"{usual:+.2f}% for a normal stretch of the same length.{left_out}")
+    return out + (" An edge as small as the one since 2009 (0.24% per trade) needs about 180 trades, some 20 years, for an even "
+                  "chance of a first hint (t = 2). Until then this shows whether the bot trades the rule correctly, and what starting late costs.")
+
+
+def bond_section() -> str:
+    """The third paper test, on TLT shares (atb/bonds.py), in one paragraph."""
+    counts, done, left_out = fund_trades(BONDS)
+    out = f"\n\n### TLT bond test\n\n{counts}"
+    if done:
+        ours, official = (statistics.mean(r[k] for r in done) for k in ("result_pct", "rule_pct"))
+        out += f" Average per trade: {ours:+.2f}% for us, {official:+.2f}% for the rule at the official prices.{left_out}"
+    return out + (" This is a small, already published pattern, worth $250 to $380 a year at this size, and paper "
+                  "trading would need 8 to 18 years for an even chance of a first hint (t = 2).")
+
+
 def stall_warning(card: dict) -> str:
     """Computed, not narrated: the LLM that writes the verdict is itself a thing that dies."""
     d = card.get("days_since_newest_entry")
@@ -348,7 +387,7 @@ which is nearly the same bet, so judge the model on "once per report" and "stron
 
 ## Paper trades
 
-{paper_section()}
+{paper_section()}{dip_section()}{bond_section()}
 """
 
 
