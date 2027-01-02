@@ -1,0 +1,50 @@
+# Should the bot buy only cheap options? Measures 22,702 pairs of options with real prices (batch 10).
+#
+# Start it by hand, once: Actions -> cheap-options -> Run workflow. Best when the market is closed, because
+# it shares Alpaca's limit of calls per minute with the bot. It takes 10 to 20 minutes. The answer is on
+# the page of the run, under "Summary".
+#
+# It only reads prices. It cannot place orders, change the bot or write to this repo. Alpaca's prices may
+# not be republished, so it shows totals and uploads nothing.
+
+name: cheap-options
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cheap-options
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Get the program and the list of weeks
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Get Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        working-directory: research
+        run: pip install --quiet -r requirements.txt
+
+      # "shell: bash" makes the step fail when the program fails, also with "| tee" behind it.
+      - name: Measure the options
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python research/cheap_options.py research/cheap_options_weeks.csv.gz "$RUNNER_TEMP/totals.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            || { echo "::error::No answer this time. The last lines of this step say why."; exit 1; }
