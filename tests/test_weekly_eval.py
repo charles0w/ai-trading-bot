@@ -170,7 +170,7 @@ def test_the_once_per_report_line_says_if_it_could_be_luck(snaps, stock_exit, ve
     snaps({("2026-08-10", "SPY"): 700.0, ("2026-08-17", "SPY"): 700.0})
     rows = [_call(stock_exit + (5 if i % 2 else -5), symbol=f"S{i}") for i in range(30)]
     assert verdict in we.render(we.scorecard(rows), "ok")
-    assert "The line "ml, once per report" is" not in we.render(we.scorecard(rows[:29]), "ok")       # too few to judge
+    assert 'once per report" is' not in we.render(we.scorecard(rows[:29]), "ok")       # too few to judge
 
 
 def test_strong_calls_that_were_never_bought_are_named(monkeypatch, tmp_path):
