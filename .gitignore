@@ -22,6 +22,7 @@ env/
 !/data/predictions.jsonl
 !/data/chain_snapshots.jsonl
 !/data/paper_trades.jsonl
+!/data/estimates.jsonl
 *.duckdb
 *.duckdb.wal
 *.parquet

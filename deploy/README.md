@@ -82,6 +82,13 @@ closes what should be closed, then opens new trades.
   that stock alone until you close it by hand.
   If the same run is red because the reply to a buy was lost, wait for the next run: it finds that option and takes it over.
 
+## Analysts' forecasts (only while the repo is private)
+
+`data/estimates.jsonl` records what analysts expect before each report, and when the report is due. Nobody gives
+that away afterwards, and it is what the bot needs to measure a real surprise. Finnhub's free plan is for personal
+use, so the daily job writes the file only if the repo is private: Settings → General → Change visibility. GitHub
+gives private repos 2,000 free minutes a month. The two jobs here need about 1,000.
+
 ## Tests
 
 `.github/workflows/tests.yml` runs all tests on every pull request. Green check: safe to merge as far as the
