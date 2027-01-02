@@ -1,79 +1,69 @@
 # ai-trading-bot
 
-Options trading research bot. Claude Opus 4.7 sits at the analyst layer of an otherwise deterministic signal pipeline. Live capital is gated behind an explicit benchmark that proves the LLM beats a rules-only baseline.
+A bot that trades options on paper, by itself, and a serious attempt to find out whether it should ever touch real money.
 
-> **Status:** scoping. No code yet. Read the vault planning notes before opening a PR.
+**Status, January 2027:** running on GitHub every trading day, on an Alpaca **paper** account. **Not funded, and on the evidence so far it should not be.** The machinery works. The edge is not there.
 
-## The pitch in one paragraph
+## What it does
 
-Most LLM "trading bots" are toys: prompt the model with a chart screenshot, ask "buy or sell?" That's not a system. This project flips it — the LLM is the analyst, not the executor. A deterministic pipeline ingests data, fires named signals, and screens to ≤10 candidates per day. Opus 4.7 is invoked once per candidate to produce a structured trade thesis. A separate rules-based decision engine picks the option structure and position size. Before any live capital, Opus 4.7 must beat a deterministic baseline on out-of-sample backtests across 3 time-series folds. If it doesn't, the LLM layer is removed and the bot ships as a screener-only research tool.
+| When | Job | What happens |
+|---|---|---|
+| every trading day | [`daily-run`](.github/workflows/daily-run.yml) | grades old predictions, finds companies that just reported earnings, predicts the next five sessions for each, and saves that day's option prices |
+| every hour, while the market is open | [`paper-trade`](.github/workflows/paper-trade.yml) | books what was filled, sells what is due, buys one option for each strong new call |
+| every week | [`weekly-eval`](.github/workflows/weekly-eval.yml) | writes a [report](evals/latest.md): every result next to the same bet on SPY |
 
-## Where the planning lives
+The idea it trades is an old one: after an earnings surprise, a stock is said to keep drifting the same way for a while. A small model (logistic regression on five numbers) turns that into a probability. At 55% or more the bot buys one at-the-money monthly call or put. It sells at +50%, at -30%, after 25 days, or five days before the option expires.
 
-This repo's design, scoping, and roadmap live in the second-brain vault, not in this repo:
+A language model can be switched on as a second opinion. Then a trade needs both to agree. It is off by default: on 40 graded calls its opinion was wrong more often than right, and it costs money.
 
-```
-C:\Users\charl\Desktop\obi-secondbrain\repos\ai-trading-bot\
-  overview.md          — top-level summary
-  scoping.md           — honest feasibility assessment
-  architecture.md      — pipeline design, where Opus 4.7 fits
-  signals.md           — indicator catalog (the screener's signals)
-  benchmark-plan.md    — the gate that decides whether we ship
-  data-sources.md      — APIs, free vs. paid, ToS notes
-  roadmap.md           — phased plan with kill-switch gates
-  legal.md             — brokerage ToS, suitability, tax
-  notes.md             — running session log
-```
+## Does it work?
 
-The vault is also where the **options indicators playbook** lives, which is the source of truth for the signals this bot screens on:
+Every claim was tested with rules written down before the results. Details and numbers are in [evals-project](https://github.com/charles0w/evals-project/blob/main/research/README.md).
 
-```
-C:\Users\charl\Desktop\obi-secondbrain\market-research\options\
-  index.md             — folder index
-  playbook.md          — accumulating cheat sheet of leading indicators
-  2026-04-26.md        — daily reviews of best-performing options
-```
+| Question | Answer |
+|---|---|
+| Do the live calls beat the market? | No sign of it. Last season's 33 reports came out 1.12% behind the same bet on SPY, give or take at least 1.46% |
+| Does the model rank stocks well in years it was not trained on? | No. In 2008-2022 its favorites did worse than its least favorites |
+| Is there drift after earnings? | Not that we could find in large companies. A hint in smaller ones, too small to pay for trading |
+| Would another exit rule help? | No, neither on modelled prices nor on real ones |
+| What does a trade earn on real option prices since 2024? | About nothing: +0.7% of the money paid, give or take 6% |
+| Did any other signal pass? | About 100 tests, and two are worth following on paper: share buybacks, and buying SPY after a short dip |
 
-## Stack (planned)
+**The gate.** Real money needs a clear edge over SPY after costs, on paper, on new data. The default answer is "do not fund". A well-tested "no" that saves money is a good result for this project.
 
-- Python 3.12
-- DuckDB (file-based analytical store)
-- pandas (data wrangling)
-- Anthropic SDK (Opus 4.7, with prompt caching)
-- FastAPI (ops console, localhost-only)
-- Alpaca paper-trading API (auto-execute during benchmark phase)
-- Tradier sandbox (options chain EOD)
-- yfinance / Polygon free tier (equities EOD)
-- SEC EDGAR (filings, Form 4)
-- Finnhub free tier (earnings calendar + actuals)
+## What may be worth reading here
 
-## Roadmap at a glance
+- **A trading job on machines that forget everything.** Every run starts on a fresh computer, can start hours late, and can die half way. Orders carry ids made from the trade itself, so a lost reply or a lost file never buys twice: [`atb/paper.py`](atb/paper.py).
+- **Testing it by playing seasons.** [`tests/season_sim.py`](tests/season_sim.py) plays random earnings seasons with outages, lost replies and stock splits against a fake broker, and compares the bot's books with the truth.
+- **Grading without fooling yourself.** One count per earnings report, always next to SPY, and a red run when something silently stops: [`scripts/weekly_eval.py`](scripts/weekly_eval.py).
+- **A test on real option prices that can only read:** [`research/real_options.py`](research/real_options.py).
 
-1. **Phase 0** — validate the deterministic baseline beats SPY before writing any LLM code. (1 week)
-2. **Phase 1** — wire Opus 4.7 thesis call with prompt caching + structured output. (1 week)
-3. **Phase 2** — run the benchmark. Pass = paper trade. Fail = remove LLM layer. (2 weeks)
-4. **Phase 3** — paper trade for ≥ 3 months. (calendar-bound)
-5. **Phase 4** — small-size live trading for ≥ 3 months. (calendar-bound)
-6. **Phase 5** — scale only if all prior phases pass.
+## Where things are
 
-Minimum elapsed time before scaled live trading: ~7–8 months. Intentional.
+| Path | What |
+|---|---|
+| `atb/` | the brain: data, features, the model, the analyst, predictions and grading |
+| `trader_core/` | the hands: broker, contract choice, risk limits, sizing |
+| `scripts/` | what the jobs run |
+| `data/` | the model, every prediction, every paper trade, daily option prices |
+| `evals/` | weekly reports |
+| `deploy/README.md` | **how to run it, switch it off, and read its errors** |
+| `docs/` | design notes and decisions, oldest to newest |
+| `morning-watch-*`, `eod-recap-*`, `journal/` | notes from May to July 2026, before the bot could run by itself |
 
-## What this is *not*
-
-- Not a chat-with-the-model demo
-- Not financial advice
-- Not high-frequency or intraday — daily/swing only
-- Not auto-execution from day one
-- Not a multi-user product
-
-See [`legal.md`](../obi-secondbrain/repos/ai-trading-bot/legal.md) in the vault for the full disclaimer set.
-
-## Getting started (when there's code)
+## Run it yourself
 
 ```bash
-# Not yet implemented. Phase 0 setup will live here.
+python3.12 -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+python -m pytest                        # no keys and no internet needed
+python tests/season_sim.py 100          # 100 random seasons against a fake broker
 ```
 
-## License
+Live prices and paper orders need free keys from Alpaca (paper account) and Finnhub, as `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` and `FINNHUB_API_KEY` in a `.env` file. `python scripts/paper_trade.py --check` then tests the account without trading. Without `--execute` nothing is ever ordered, and there is no live-money mode in this repo.
 
-Personal-use research project. Not open-source.
+## What this is not
+
+Not advice, not a product, not for intraday trading, and not proof that language models can trade.
+
+Personal research project, not open source.
