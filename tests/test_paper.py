@@ -95,6 +95,7 @@ def test_buys_holds_then_takes_profit(world):
     world.ex.bid, world.ex.ask = 7.90, 8.10
     t = world.go(now=MON + timedelta(days=2))[0]
     assert (t["status"], t["exit_reason"], t["pnl_usd"], t["pnl_pct"]) == ("closed", "take_profit", 290.0, 58.0)
+    assert (t["last_bid"], t["last_ask"]) == (7.90, 8.10)                       # what the sale cost can be worked out later
     assert world.ex.held == {} and world.errors == []
 
 
@@ -385,6 +386,12 @@ def test_a_quote_outage_is_an_error_not_a_quiet_hold(world):
 def test_buys_the_monthly_even_when_a_weekly_is_nearer_35_days(world):
     now = datetime(2027, 1, 27, 16, 0, tzinfo=timezone.utc)                     # nearest to 35 days is Mar 5
     assert world.go([call(day="2027-01-26")], now=now)[0]["expiry"] == "2027-02-19"
+
+
+@pytest.mark.parametrize("day,expiry", [(date(2027, 1, 29), "2027-02-19"), (date(2027, 2, 26), "2027-03-19")])
+def test_of_two_monthlies_equally_near_it_buys_the_earlier(world, day, expiry):
+    """21 and 49 days away. As in the backtest, and the same on every machine."""
+    assert world.go([call(day=str(day))], now=datetime(*day.timetuple()[:3], 16, 0, tzinfo=timezone.utc))[0]["expiry"] == expiry
 
 
 def test_every_trading_day_has_a_monthly_in_range():

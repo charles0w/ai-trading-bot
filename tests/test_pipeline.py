@@ -105,6 +105,17 @@ def test_pipeline_same_day_rerun_is_idempotent(tmp_path):
     assert len(predlog.load()) == 3   # ml + llm + combined, no duplicates
 
 
+def test_too_few_prices_are_no_call(tmp_path):
+    """The model reads a missing volatility as zero, which looks very calm, and that alone can make it say "buy"."""
+    class Short(_Provider):
+        def daily_bars(self, symbol, *, lookback_days=500):
+            return self._bars[-15:]
+    predlog = PredictionLog(tmp_path / "p.jsonl")
+    d = run_symbol("NVDA", provider=Short(), signal=PeadHeuristicModel(), analyst=_agree_analyst(), broker=FakeBroker(),
+                   store=SQLiteStore(":memory:"), predlog=predlog, asof=ASOF, now_pt=NOW_PT)
+    assert d.reason == "no_spot" and predlog.load() == []
+
+
 def _dead_analyst():
     def boom(prompt):
         raise RuntimeError("401 invalid x-api-key")

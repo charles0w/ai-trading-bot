@@ -13,7 +13,7 @@ from atb.pipeline import run_symbol
 from atb.signal.llm_analyst import NoAnalyst
 from atb.signal.pead_model import PeadHeuristicModel
 from conftest import FakeBroker
-from trader_core.execution.risk import market_day
+from trader_core.execution.risk import market_day, session_running
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
@@ -37,6 +37,24 @@ def utc(*a):
 ])
 def test_market_day(now, day):
     assert market_day(now) == day
+
+
+@pytest.mark.parametrize("now,running", [
+    (utc(2027, 1, 29, 14, 19), False), (utc(2027, 1, 29, 14, 20), True), (utc(2027, 1, 29, 20, 59), True), (utc(2027, 1, 29, 21, 0), False),
+    (utc(2027, 1, 30, 16, 0), False), (utc(2027, 1, 18, 16, 0), False),         # Saturday, holiday
+    (utc(2027, 7, 1, 13, 25), True), (utc(2027, 7, 1, 20, 0), False)])          # summer time
+def test_session_running(now, running):
+    assert session_running(now) == running
+
+
+@pytest.mark.parametrize("newest,price", [(date(2027, 1, 29), 101.0), (date(2027, 1, 28), None), (None, None)])
+def test_grading_waits_until_yahoo_has_the_days_close(newest, price):
+    import grade
+
+    class Yahoo:
+        def daily_bars(self, symbol, *, lookback_days=500):
+            return [PriceBar(newest, 100, 101, 99, 101.0, 1e6)] if newest else []
+    assert grade.close_of(Yahoo(), "AAPL", date(2027, 1, 29)) == price
 
 
 class _Reporter:

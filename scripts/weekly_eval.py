@@ -138,7 +138,11 @@ def scorecard(rows: list[dict]) -> dict:
     for r in graded:
         groups.setdefault(_component(r), []).append(r)
     if "ml" in groups:
+        from atb.paper import MIN_ML_PROBABILITY
         groups["ml, once per report"] = once_per_report(groups["ml"])
+        for name, strong in (("ml, strong calls (may be bought)", True), ("ml, weak calls (never bought)", False)):
+            if rows_ := [r for r in groups["ml"] if ((r.get("conviction") or 0) >= MIN_ML_PROBABILITY) == strong]:
+                groups[name] = once_per_report(rows_)
     beyond = minus_spy(graded)
 
     def score(rows: list[dict]) -> dict:
@@ -231,7 +235,7 @@ def in_shares(trades: list[dict]) -> str:
         note = f"Averages per trade. Fewer than {ENOUGH_TRADES} trades: too few to judge.\n"
     else:
         margin = 2 * statistics.stdev(beyond) / len(rows) ** 0.5
-        note = f"Averages per trade. Give or take at least {margin:.1f}%, so {luck(stock - spy, margin)}\n"
+        note = f"Averages per trade, so \"Option\" can differ from \"Return on money spent\" above, where expensive options count more. Give or take at least {margin:.1f}%, so {luck(stock - spy, margin)}\n"
     return (head + "| Trades | Option | Stock | SPY | Stock minus SPY | Beat SPY |\n|---|---|---|---|---|---|\n"
             f"| {len(rows)} | {option:+.1f}% | {stock:+.1f}% | {spy:+.1f}% | {stock - spy:+.1f}% | {sum(b > 0 for b in beyond)} |\n\n"
             + note + left_out)
@@ -250,7 +254,12 @@ def stall_warning(card: dict) -> str:
 
 def narrative(card: dict) -> str:
     if (os.environ.get("ATB_ANALYST") or "off") == "off":
-        return "_(AI summary is off. Every number below is computed and needs no AI.)_"
+        return ("_(AI summary is off. Every number below is computed and needs no AI.)_\n\n"
+                "**Is the model any good? One season cannot tell.** Seeing a useful gain of 1% per call takes 200 to 250 strong "
+                "calls, about five seasons. Watch \"Minus SPY\" in the line \"ml, strong calls\". The paper profit does not answer "
+                "it: nearly every call is \"up\", so it mostly shows the market.\n\n"
+                "For comparison, 27 past seasons (about 1,190 strong calls, 2020 to 2026): the same model beat SPY by 0.2% per "
+                "call, give or take 0.3%, in shares and before the cost of options. Some of those are years it learned from, so its gain may well be zero.")
     try:
         import anthropic
     except ImportError:
@@ -294,7 +303,7 @@ def render(card: dict, verdict: str) -> str:
     hit = f"{card['hit_rate']:.1%}" if card["hit_rate"] is not None else "—"
     mean = f"{card['mean_return_pct']:+.2f}%" if card["mean_return_pct"] is not None else "—"
     once = card["by_component"].get("ml, once per report") or {}
-    margin = (f"\nThat line is {once['minus_spy_pct']:+.2f}% against SPY, give or take at least {once['minus_spy_margin']:.2f}%, "
+    margin = (f"\nThe line \"ml, once per report\" is {once['minus_spy_pct']:+.2f}% against SPY, give or take at least {once['minus_spy_margin']:.2f}%, "
               f"so {luck(once['minus_spy_pct'], once['minus_spy_margin'])}"
               if once.get("minus_spy_rows", 0) >= ENOUGH_TRADES else "")
     return f"""# Weekly eval — {card['asof']}
@@ -333,7 +342,7 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 Minus SPY: the return in the direction of the call, less the same bet on SPY over the same days (for a down call, a
 bet that SPY falls). Above zero beats the market. It covers fewer rows than Mean return, because some days have no
 usable SPY price on file, so do not compare those two columns. A stock is scored on several days after one report,
-which is nearly the same bet, so judge the model on "once per report".{margin}
+which is nearly the same bet, so judge the model on "once per report" and "strong calls".{margin}
 
 ## Paper trades
 

@@ -223,6 +223,7 @@ class PaperTrader:
         t.pop("missing_since", None)
         bid, ask = self.broker.get_option_quote(t["occ_symbol"])
         t["last_bid"] = bid or 0                          # what it would really sell for
+        t["last_ask"] = ask                               # with the bid: what selling costs. Alpaca keeps no old quotes
         if not bid:
             self.say(f"  hold    {t['occ_symbol']}: nobody is bidding, so it cannot be sold")
             return

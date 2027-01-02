@@ -16,7 +16,8 @@ two days (see "Does it work?").
 | buyback-log, if it exists | 2:30 to 8:00 (summer: 3:30 to 9:00), Tuesday to Saturday | night | once a day |
 
 The jobs keep their own schedules too. So daily-run will often run twice a day. That is fine: the second run changes
-nothing that the first one saved.
+nothing that the first one saved. If its own schedule starts so late that the next day's market is already open, it
+stops by itself, because it would save that day half finished.
 
 **daily-run's own schedule moved** from 14:35 to 21:35 UTC (16:35 in New York, 17:35 in summer). Started late, it often
 ran while the market was open. With a trading pass every hour, calls from such a half day would be bought at once.

@@ -74,17 +74,27 @@ jobs:
             exit 1
           fi
 
+      - name: Stop here if a late start fell into the next session
+        if: github.event_name == 'schedule'
+        run: |
+          if python -c "import sys; from trader_core.execution.risk import session_running; sys.exit(not session_running())"; then
+            echo "::notice title=daily-run::Started too late: the next session is running. Its own run comes after the close."
+            echo "TOO_LATE=1" >> "$GITHUB_ENV"
+          fi
+
       - name: Grade matured predictions
+        if: env.TOO_LATE != '1'
         run: python scripts/grade.py
 
       - name: Scan for PEAD candidates
+        if: env.TOO_LATE != '1'
         timeout-minutes: 10         # it only prints a list; when Yahoo or Finnhub hangs, leave the brain its time
         run: python scripts/scan.py
 
       # !cancelled(): a problem in grading or in the scan must not cost the day's predictions and option
       # prices. Grading can be done tomorrow, those are gone for good.
       - name: Run the brain (predictions only; paper-trade.yml places the orders)
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TOO_LATE != '1' }}
         run: |
           # --with-scan appends recent liquid reporters (the actual PEAD
           # candidates) to the default universe; without it the automation
@@ -152,11 +162,11 @@ jobs:
       # Three runs in December 2026 began hours before the market opened and saved no prices. Nothing said so.
       # The prices are filed under the last session that has opened, so ask for that day and not for today's.
       - name: Fail if no option prices were saved for this session
-        if: always()
+        if: always() && env.TOO_LATE != '1'
         run: |
           day=$(python -c "from trader_core.execution.risk import market_day; print(market_day())")
           grep -q "\"date\": \"$day\"" data/chain_snapshots.jsonl && exit 0
-          echo "::error::No option prices were saved for $day. If the US market is open now, run daily-run again by hand: a missed day cannot be recovered."
+          echo "::error::No option prices were saved for $day. Run daily-run again by hand before midnight in New York (9 pm in California). Later, or while the market is open, it cannot save this day."
           exit 1
 
       # Runs even if the dashboard report above failed, so the two problems never hide each other.

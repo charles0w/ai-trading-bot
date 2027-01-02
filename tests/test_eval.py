@@ -76,6 +76,15 @@ def test_grade_due_only_matured(tmp_path):
 
 # --- reliability ---
 
+def test_a_stock_split_is_not_graded_as_a_crash(tmp_path, capsys):
+    log = PredictionLog(tmp_path / "p.jsonl")
+    for symbol, entry in (("SPLIT", 400.0), ("MERGED", 12.0), ("COIN", 57.5), ("CRASH", 160.0)):
+        log.append(Prediction(id=symbol, date="2026-06-10", symbol=symbol, direction="up", horizon_days=5, entry_ref=entry, conviction=0.6))
+    assert grade_due(log, lambda s: 100.0, asof=date(2026, 6, 16)) == ["COIN", "CRASH"]       # +74% and -38% are real moves
+    assert capsys.readouterr().out.count("A stock split?") == 2
+    assert [p.status for p in log.load()] == ["open", "open", "graded", "graded"]
+
+
 def _graded(direction, entry, exit_, conv):
     correct, ret = grade(direction, entry, exit_)
     return Prediction(id="x", date="2026-06-10", symbol="S", direction=direction,

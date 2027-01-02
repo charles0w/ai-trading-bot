@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from trader_core.execution.risk import market_day
+from trader_core.execution.risk import market_day, session_running
 
 yaml = pytest.importorskip("yaml")
 ROOT = Path(__file__).resolve().parent.parent
@@ -65,7 +65,7 @@ def test_even_an_old_run_started_again_begins_with_the_newest_data(name):
 
 
 def test_a_failed_grading_does_not_cost_us_the_days_prices():
-    assert step("daily-run.yml", "Run the brain")["if"] == "${{ !cancelled() }}"
+    assert step("daily-run.yml", "Run the brain")["if"] == "${{ !cancelled() && env.TOO_LATE != '1' }}"
     assert step("daily-run.yml", "Commit prediction log")["if"] == "always()"
     assert step("daily-run.yml", "Scan")["timeout-minutes"] <= 10                # a scan that hangs must leave time for the brain
     assert step("daily-run.yml", "Report to ceos")["if"] == "${{ !cancelled() }}"     # nor a failed vault push the report
@@ -78,9 +78,24 @@ def test_a_session_without_option_prices_turns_the_run_red(tmp_path, day, code):
     (tmp_path / "data").mkdir()
     (tmp_path / "data/chain_snapshots.jsonl").write_text(f'{{"date": "{day or market_day()}", "symbol": "AAPL"}}\n')
     alarm = step("daily-run.yml", "Fail if no option prices")
-    assert alarm["if"] == "always()"
+    assert alarm["if"] == "always() && env.TOO_LATE != '1'"
     got, out = run('python() { "$PY" "$@"; }\n' + alarm["run"], tmp_path, PY=sys.executable, PYTHONPATH=str(ROOT))
     assert got == code and ("::error::" in out) == bool(code)
+
+
+@needs_bash
+@pytest.mark.parametrize("running", [True, False])
+def test_a_start_that_fell_into_the_next_session_saves_nothing(tmp_path, running):
+    """What a day's first run saves is final, so a run at noon would freeze a half day."""
+    guard, names = step("daily-run.yml", "Stop here"), [s.get("name", "") for s in steps("daily-run.yml")]
+    assert guard["if"] == "github.event_name == 'schedule'"                                # a start by hand, or by the clock, is meant
+    (tmp_path / "fake.py").write_text(f"import sys\nsys.exit({int(not running)})\n")
+    code, _ = run('python() { "$PY" fake.py; }\n' + guard["run"], tmp_path, PY=sys.executable, GITHUB_ENV=str(tmp_path / "env"))
+    assert code == 0 and (tmp_path / "env").exists() == running
+    assert "sys.exit(not session_running())" in guard["run"] and session_running() in (True, False)
+    for title in ("Grade", "Scan", "Run the brain", "Fail if no option prices"):
+        assert "env.TOO_LATE != '1'" in step("daily-run.yml", title)["if"]
+        assert names.index(guard["name"]) < next(i for i, n in enumerate(names) if n.startswith(title))
 
 
 @needs_bash

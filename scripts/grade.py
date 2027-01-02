@@ -33,11 +33,17 @@ from trader_core.execution.risk import market_day
 _YF_ALIASES = {"RUT": "^RUT", "GSPC": "^GSPC", "VIX": "^VIX", "DJI": "^DJI"}
 
 
+def close_of(provider, symbol: str, day) -> float | None:
+    """None while Yahoo has no price for `day` yet. The call stays open and the next run grades it."""
+    bars = provider.daily_bars(_YF_ALIASES.get(symbol, symbol), lookback_days=7)
+    return bars[-1].close if bars and bars[-1].day >= day else None
+
+
 def main() -> None:
     predlog = PredictionLog("data/predictions.jsonl")
     provider = YFinanceProvider()
-    graded = grade_due(predlog, lambda s: provider.latest_price(_YF_ALIASES.get(s, s)),
-                       asof=market_day())
+    day = market_day()
+    graded = grade_due(predlog, lambda s: close_of(provider, s, day), asof=day)
     print(f"Newly graded: {len(graded)} {graded}")
     print("Scorecard:")
     print(json.dumps(summary(predlog.load()), indent=2, default=str))

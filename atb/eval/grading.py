@@ -44,6 +44,9 @@ def grade_due(predlog: PredictionLog, get_price: Callable[[str], float | None],
         exit_ref = get_price(p.symbol)
         if exit_ref is None:
             continue
+        if not 0.6 < exit_ref / p.entry_ref < 1.9:       # a stock split, not a move of five days: the call stays open
+            print(f"::warning title=not graded::{p.id}: noted at {p.entry_ref}, now {exit_ref}. A stock split?")
+            continue
         correct, ret = grade(p.direction, p.entry_ref, exit_ref)
         predlog.update(p.id, status="graded", graded_date=asof.isoformat(),
                        exit_ref=exit_ref, correct=correct, return_pct=ret)

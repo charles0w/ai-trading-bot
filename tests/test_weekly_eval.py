@@ -61,7 +61,7 @@ def test_no_ai_mode_never_contacts_anthropic(monkeypatch):
     monkeypatch.delenv("ATB_ANALYST", raising=False)
     monkeypatch.setenv("ANTHROPIC_API_KEY", "dead-key")
     monkeypatch.setitem(sys.modules, "anthropic", None)      # any import attempt would fail
-    assert we.narrative({}).startswith("_(AI summary is off.")
+    assert we.narrative({}).startswith("_(AI summary is off.") and "One season cannot tell" in we.narrative({})
 
 
 def test_paper_trades_are_reported_with_a_small_sample_warning(monkeypatch, tmp_path):
@@ -170,7 +170,7 @@ def test_the_once_per_report_line_says_if_it_could_be_luck(snaps, stock_exit, ve
     snaps({("2026-08-10", "SPY"): 700.0, ("2026-08-17", "SPY"): 700.0})
     rows = [_call(stock_exit + (5 if i % 2 else -5), symbol=f"S{i}") for i in range(30)]
     assert verdict in we.render(we.scorecard(rows), "ok")
-    assert "That line is" not in we.render(we.scorecard(rows[:29]), "ok")       # too few to judge
+    assert "The line "ml, once per report" is" not in we.render(we.scorecard(rows[:29]), "ok")       # too few to judge
 
 
 def test_strong_calls_that_were_never_bought_are_named(monkeypatch, tmp_path):
@@ -187,6 +187,12 @@ def test_strong_calls_that_were_never_bought_are_named(monkeypatch, tmp_path):
     assert "4 stocks, 0 bought" in _paper(monkeypatch, tmp_path, [])            # no trade at all: that is when it matters most
     monkeypatch.setenv("ATB_ANALYST", "anthropic")                              # then most of these may not trade, and nothing logs why
     assert "Strong calls" not in _paper(monkeypatch, tmp_path, [])
+
+
+def test_strong_and_weak_calls_are_shown_apart_once_per_report():
+    rows = [{**_row(5), "symbol": s, "conviction": c} for s, c in (("A", 0.55), ("A", 0.60), ("B", 0.54), ("C", None))]
+    groups = we.scorecard(rows)["by_component"]
+    assert [groups[f"ml, {x}"]["graded"] for x in ("strong calls (may be bought)", "weak calls (never bought)")] == [1, 2]
 
 
 def test_the_report_needs_no_installed_packages():
