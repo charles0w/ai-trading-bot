@@ -261,8 +261,8 @@ def dip_section() -> str:
             (r["result_pct"], r["rule_pct"], USUAL_DAY_PCT * sessions_since(day(r["entry_at"]), day(r["exit_at"]))) for r in done)))
         out += (f" Average per trade: {ours:+.2f}% for us, {at_opens:+.2f}% for the rule at the official opens, "
                 f"{usual:+.2f}% for a normal stretch of the same length.{left_out}")
-    return out + (" An edge as small as the one since 2009 (0.24% per trade) needs about 180 trades, some 20 years, to stand out "
-                  "from luck. Until then this shows whether the bot trades the rule correctly, and what starting late costs.")
+    return out + (" An edge as small as the one since 2009 (0.24% per trade) needs about 180 trades, some 20 years, for an even "
+                  "chance of a first hint (t = 2). Until then this shows whether the bot trades the rule correctly, and what starting late costs.")
 
 
 def bond_section() -> str:
@@ -272,8 +272,8 @@ def bond_section() -> str:
     if done:
         ours, official = (statistics.mean(r[k] for r in done) for k in ("result_pct", "rule_pct"))
         out += f" Average per trade: {ours:+.2f}% for us, {official:+.2f}% for the rule at the official prices.{left_out}"
-    return out + (" This is a small, already published pattern, worth $250 to $380 a year at this size, and it would take "
-                  "8 to 18 years of paper trading to prove it.")
+    return out + (" This is a small, already published pattern, worth $250 to $380 a year at this size, and paper "
+                  "trading would need 8 to 18 years for an even chance of a first hint (t = 2).")
 
 
 def stall_warning(card: dict) -> str:

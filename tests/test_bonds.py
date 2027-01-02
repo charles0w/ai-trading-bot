@@ -396,7 +396,7 @@ def test_the_weekly_report_has_a_paragraph_on_the_bonds(monkeypatch, tmp_path):
     out = we.render(we.scorecard([]), "ok")
     assert ("3 trades closed, 1 missed, 0 not filled, 1 open. Average per trade: +0.25% for us, +0.40% for the rule at the official prices. "
             "1 closed trade(s) left out") in out
-    assert "$250 to $380 a year at this size, and it would take 8 to 18 years" in out and "### SPY dip test\n\n0 trades closed" in out
+    assert "$250 to $380 a year at this size, and paper trading would need 8 to 18 years" in out and "### SPY dip test\n\n0 trades closed" in out
 
 
 # ---- whole seasons of bad luck ----

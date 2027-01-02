@@ -22,10 +22,10 @@ A *session* is a day on which the stock market is open.
 - **How often:** about nine times a year.
 - **Why this rule:** of six popular rules for when to hold the market, only this one passed our test. In 2009-2026,
   after it was published, it earned 0.24% per trade more than a normal stretch of the same length.
-- **How little it proves:** that is t = 1.8, so luck is not ruled out. (t compares a result with its own
-  uncertainty. 2 is a hint, 3 is good.) It did better before 2009, in the years it was designed on. It is in the
-  market 11% of the time, so the extra is about $200 a year. It would take about 180 trades, some 20 years, to tell
-  an edge this small from luck.
+- **How little it proves:** that is t = 1.8, so luck is not ruled out. (t compares a result with its own uncertainty.
+  2 is a hint, 3 is good.) It did better before 2009, in the years it was designed on. It is in the market 11% of the
+  time, so the extra is about $200 a year. After about 180 trades, some 20 years, there is an even chance that an edge
+  this small reaches t = 2.
 
 ## Rule 2: bonds at month end
 
@@ -34,13 +34,16 @@ A *session* is a day on which the stock market is open.
 - **The first dates:** buy on January 25, 2027, sell on January 29. Then February 22 and 26, then March 24 and 31.
 - **Why it could work:** at month end the big bond indexes are put together again. Funds that follow them have to buy
   long bonds on those days, whatever they cost.
-- **What we found:** from 2002 to 2022, these five sessions earned 0.27% a month on top of what TLT earned anyway, after
-  costs (t = 3.0). Since 2023 it was 0.26% (t = 1.2, partly because that is only 47 months).
-- **How little it proves:** this is no discovery. The pattern was published before, and we only repeated it. It is worth
-  $250 to $380 a year at this size, and it would take 8 to 18 years of paper trading to prove it. The worst month
-  lost 5.1%.
-- **The closing price matters.** Sold at the open of the last day instead, the rule would not have passed. So on that
-  day the bot sends a *market-on-close* order. It waits, and is filled in the auction at 16:00 New York time.
+- **What we found:** from 2002 to 2022, these five sessions earned 0.27% a month after taking out TLT's own move that
+  month, and after costs (t = 3.0). That is no lead over holding TLT all month: in those years the five sessions
+  earned 0.31% above cash and the whole month 0.33%. The gain is to earn about the same in five days. Since 2023 it
+  was 0.26% (t = 1.2, partly because that is only 47 months). Without the four best of them it would be about zero.
+- **How little it proves:** this is no discovery. The pattern was published before, and we only repeated it. It is
+  worth $250 to $380 a year at this size. Paper trading would need 8 to 18 years for an even chance of t = 2, and 17
+  to 41 years for t = 3. The worst month lost 5.1%.
+- **The closing price matters.** Sold at the open of the last day instead, the rule would not have passed in the years
+  to 2022. (Since 2023 the last day has lost a little on average. The rule stays as it was tested.) So on that day the
+  bot sends a *market-on-close* order. It waits, and is filled in the auction at 16:00 New York time.
 
 **Not known yet:** does Alpaca's paper account really pay the official closing price? Look at the first sales. In
 `data/bond_trades.jsonl`, `exit_price` is what we got and `rule_exit` is the official close.
@@ -55,8 +58,9 @@ price drops that day because it pays a dividend. We get the dividend, but it is 
 - The hourly `paper-trade` job does the option trades first and saves them. Then comes SPY (`atb/dip.py`), then the
   bonds (`atb/bonds.py`). An error in one does not stop the others. It turns the run red at the end.
 - If the bot could not buy on the right day, it writes the trade down as **missed**. It does not join late.
-- Some things are shared. Both tests together can tie up about $20,000 of the paper account. And while the bot holds
-  SPY or TLT shares, the option trader buys no options on that fund.
+- Some things are shared. Both tests together can tie up about $20,000 of the paper account, which the option trades
+  then cannot use. With $45,000 or more in the account that should not matter. And while the bot holds SPY or TLT
+  shares, the option trader buys no options on that fund.
 - The bond rule needs the market holidays. The list is in `trader_core/execution/risk.py` and ends with 2028. After that
   the run turns red and says so, and no bonds are bought or sold until somebody adds the next year.
 
