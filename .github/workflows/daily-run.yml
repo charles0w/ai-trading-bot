@@ -19,15 +19,15 @@
 #   5. Disable the Mac launchd job so there is exactly ONE canonical daily
 #      writer:  launchctl unload ~/Library/LaunchAgents/com.charles.atb-daily.plist
 #
-# Schedule: 14:35 UTC = 7:35am PDT (6:35am PST — shifts with DST; adjust in
-# November if the pre-market timing matters).
+# Schedule: 21:35 UTC = 16:35 in New York (17:35 in summer), after the close. The first run of a day is final, and
+# paper-trade can buy its calls within the hour, so it must not see an unfinished price.
 
 name: daily-run
 
 on:
   workflow_dispatch: {}
   schedule:
-    - cron: "35 14 * * 1-5"
+    - cron: "35 21 * * 1-5"
 
 permissions:
   contents: write

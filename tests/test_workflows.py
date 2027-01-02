@@ -26,7 +26,7 @@ def step(name: str, title: str) -> dict:
 
 # ---- installs ----
 
-@pytest.mark.parametrize("name", sorted(FILES))
+@pytest.mark.parametrize("name", sorted(n for n, text in FILES.items() if "pip install" in text))
 def test_every_package_is_installed_at_a_fixed_version(name):
     lines = (ROOT / "requirements.txt").read_text().splitlines()
     pinned = {x.split("==")[0].lower() for x in lines if re.fullmatch(r"[\w.-]+==[\w.]+", x)}

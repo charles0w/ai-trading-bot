@@ -28,6 +28,7 @@ env/
 *.parquet
 *.csv
 !tests/fixtures/*.csv
+!research/real_options_trades.csv
 
 # Secrets
 .env

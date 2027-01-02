@@ -1,0 +1,52 @@
+# The clock: once an hour it starts the job that is due, because GitHub starts its own schedules hours late.
+# A start through the API is not late. So each clock run starts the next one, an hour later.
+#
+# SETUP, once: repo Settings -> Environments -> hourly -> tick "Wait timer", type 60 -> Save protection rules.
+# Without it nothing breaks: the clock then only runs when GitHub's schedule starts it. More: docs/clock.md.
+# Stop it: Actions tab -> clock -> "..." -> Disable workflow. The other jobs keep their own schedules.
+
+name: clock
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 * * * *"        # the safety net: starts the chain, and starts it again if it broke
+
+# No concurrency group, on purpose: GitHub does not say what it does to a job that waits for a timer. The script
+# looks for a newer clock run by itself.
+
+permissions:
+  contents: read
+  actions: write                # to start the other workflows
+
+jobs:
+  tick:                         # the script looks this job up by its name
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Start what is due
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/clock.py tick
+
+  # Waits for the timer of the environment "hourly". No machine is used while it waits.
+  # !cancelled(): a failed tick must not stop the clock.
+  next:
+    needs: tick
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15         # when GitHub does not answer, it tries for about nine minutes
+    environment:
+      name: hourly
+      deployment: false         # the timer still counts, but no "deployment" is listed every hour
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Start the next clock run
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 scripts/clock.py next

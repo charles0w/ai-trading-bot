@@ -1,0 +1,50 @@
+# Should the bot sell after 5 sessions? Replays 5,134 past calls of the model with real option prices.
+#
+# Start it by hand, once: Actions -> real-options -> Run workflow. Best when the market is closed, because
+# it shares Alpaca's limit of calls per minute with the bot. It takes 20 to 40 minutes. The answer is on
+# the page of the run, under "Summary".
+#
+# It only reads prices. It cannot place orders, change the bot or write to this repo. Alpaca's prices may
+# not be republished, so it shows totals and uploads nothing.
+
+name: real-options
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-options
+  cancel-in-progress: false
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Get the program and the list of trades
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Get Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        working-directory: research
+        run: pip install --quiet -r requirements.txt
+
+      # "shell: bash" makes the step fail when the program fails, also with "| tee" behind it.
+      - name: Replay the trades
+        shell: bash
+        env:
+          ALPACA_API_KEY: ${{ secrets.ALPACA_API_KEY }}
+          ALPACA_SECRET_KEY: ${{ secrets.ALPACA_SECRET_KEY }}
+        run: |
+          python research/real_options.py research/real_options_trades.csv "$RUNNER_TEMP/totals.json" \
+            | tee -a "$GITHUB_STEP_SUMMARY" \
+            || { echo "::error::No answer this time. The last lines of this step say why."; exit 1; }
