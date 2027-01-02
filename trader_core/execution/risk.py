@@ -48,6 +48,12 @@ def market_day(now: datetime | None = None) -> date:
     return d
 
 
+def session_running(now: datetime | None = None) -> bool:
+    """True from ten minutes before the bell until the close. Times in California."""
+    t = (now or datetime.now(PT)).astimezone(PT)
+    return t.weekday() < 5 and t.date() not in US_MARKET_HOLIDAYS and time(6, 20) <= t.time() < time(13)
+
+
 @dataclass
 class RiskState:
     daily_realized_pnl_usd: float = 0.0

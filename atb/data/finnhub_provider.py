@@ -104,7 +104,10 @@ class FinnhubProvider:
             return None
 
         act, est = best.get("epsActual"), best.get("epsEstimate")
-        std = self._surprise_stdev(symbol)
+        try:
+            std = self._surprise_stdev(symbol)
+        except Exception:       # feeds one input with a weight of -0.001: never lose the stock over it
+            std = None
         sue = None
         # Floor the denominator (near-zero stdev makes SUE explode) and clip.
         if std and std > 1e-3 and act is not None and est is not None:

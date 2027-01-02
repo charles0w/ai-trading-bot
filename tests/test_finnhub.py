@@ -55,6 +55,15 @@ def test_satisfies_provider_protocol():
     assert isinstance(_provider(FakePrice()), MarketDataProvider)
 
 
+def test_a_refused_surprise_history_does_not_lose_the_report():
+    def fetch(path, params):
+        if path == "/stock/earnings":
+            raise urllib.error.HTTPError(path, 403, "Forbidden", {}, None)
+        return _fetch(path, params)
+    ev = FinnhubProvider(api_key="test", price_provider=None, fetch_json=fetch).recent_earnings("NVDA", asof=date(2026, 6, 16))
+    assert ev.day == date(2026, 6, 10) and ev.eps_actual == 1.3 and ev.sue is None
+
+
 def test_recent_earnings_picks_latest_and_computes_sue():
     ev = _provider().recent_earnings("NVDA", asof=date(2026, 6, 16))
     assert ev is not None

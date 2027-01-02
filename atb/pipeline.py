@@ -108,7 +108,7 @@ def run_symbol(
     now_pt = now_pt or datetime.now(PT)
 
     fv = compute_features(provider, symbol, asof=asof)
-    if not fv.spot:  # None or 0.0 (e.g. provider returned only partial/NaN bars)
+    if not fv.spot or fv.realized_vol_20d is None:  # no price, or under 21 days of them: the model would read the hole as "calm"
         return Decision(symbol, "no_trade", "no_spot", features=fv)
 
     so = signal.score(fv)

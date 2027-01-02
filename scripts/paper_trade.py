@@ -64,7 +64,7 @@ def daily_run_is_missing(today: date, calls: list) -> str | None:
     saved = [r.get("date") or "" for r in ChainSnapshots(SNAPSHOTS)._rows()] + [c.date for c in calls]
     newest = max(saved, default="")
     if newest and sessions_since(date.fromisoformat(newest), today) > 2:        # 1 is normal, 2 is one missed day
-        return f"daily-run has saved nothing since {newest}, so there are no new calls to trade. Start it by hand"
+        return f"daily-run has saved nothing since {newest}, so there are no new calls to trade. Start it by hand after the close (after 1:20 pm in California)"
     return None
 
 

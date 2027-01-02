@@ -91,7 +91,7 @@ def resolve_contract(
 
     # nearest expiry to target (monthlies first if asked), then nearest strike within that expiry
     best_exp = min({c.expiry for c in chain},
-                   key=lambda e: (monthly_first and not is_monthly(e), abs((e - target_exp).days)))
+                   key=lambda e: (monthly_first and not is_monthly(e), abs((e - target_exp).days), e))
     candidates = [c for c in chain if c.expiry == best_exp]
     chosen = min(candidates, key=lambda c: abs(c.strike - tgt_strike))
 
