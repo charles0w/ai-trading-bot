@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from atb.data.provider import EarningsEvent, PriceBar
-from atb.eval.predictions import PredictionLog
+from atb.eval.predictions import Prediction, PredictionLog
 from atb.pipeline import run_symbol
 from atb.signal.llm_analyst import NoAnalyst
 from atb.signal.pead_model import PeadHeuristicModel
@@ -55,6 +55,25 @@ def test_grading_waits_until_yahoo_has_the_days_close(newest, price):
         def daily_bars(self, symbol, *, lookback_days=500):
             return [PriceBar(newest, 100, 101, 99, 101.0, 1e6)] if newest else []
     assert grade.close_of(Yahoo(), "AAPL", date(2027, 1, 29)) == price
+
+
+def test_the_grading_job_itself_waits_too(tmp_path, monkeypatch, capsys):
+    import grade
+    monkeypatch.chdir(tmp_path)
+    day = market_day()
+    PredictionLog("data/predictions.jsonl").append(Prediction(
+        id="x", date=(day - timedelta(days=7)).isoformat(), symbol="RUT", direction="up", horizon_days=5, entry_ref=100.0))
+    for newest, status in ((day - timedelta(days=1), "open"), (day, "graded")):
+        class Yahoo:
+            def daily_bars(self, symbol, *, lookback_days=500):
+                assert symbol == "^RUT"                     # Yahoo knows nothing under the bare name
+                return [PriceBar(newest, 100, 101, 99, 101.0, 1e6)]
+
+            def latest_price(self, symbol):
+                return 101.0
+        monkeypatch.setattr(grade, "YFinanceProvider", Yahoo)
+        grade.main()
+        assert [p.status for p in PredictionLog("data/predictions.jsonl").load()] == [status]
 
 
 class _Reporter:

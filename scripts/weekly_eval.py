@@ -27,7 +27,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
-from atb.eval.grading import directional_return_pct  # noqa: E402
+from atb.eval.grading import OVERDUE_DAYS, directional_return_pct  # noqa: E402
 
 PRED = REPO / "data" / "predictions.jsonl"
 SNAPS = REPO / "data" / "chain_snapshots.jsonl"
@@ -121,6 +121,7 @@ def once_per_report(rows: list[dict]) -> list[dict]:
 def scorecard(rows: list[dict]) -> dict:
     graded = [r for r in rows if r.get("status") == "graded"]
     open_ = [r for r in rows if r.get("status") == "open"]
+    overdue = [r for r in open_ if r.get("date") and (date.today() - date.fromisoformat(r["date"])).days >= OVERDUE_DAYS]
     correct = [r for r in graded if r.get("correct")]
     rets = [r["return_pct"] for r in graded if isinstance(r.get("return_pct"), (int, float))]
     dates = sorted(r["date"] for r in rows if r.get("date"))
@@ -167,6 +168,7 @@ def scorecard(rows: list[dict]) -> dict:
         "total": len(rows),
         "graded": len(graded),
         "open": len(open_),
+        "open_overdue": len(overdue),
         "hit_rate": round(len(correct) / len(graded), 3) if graded else None,
         "mean_return_pct": round(sum(rets) / len(rets), 2) if rets else None,
         "by_conviction": by_conv,
@@ -321,7 +323,7 @@ Scorecard is computed from `data/predictions.jsonl`; the narrative only interpre
 |---|---|
 | Total predictions | {card['total']} |
 | Graded | {card['graded']} |
-| Open | {card['open']} |
+| Open | {card['open']}{f' ({n} overdue: no closing price at Yahoo, or a stock split)' if (n := card['open_overdue']) else ''} |
 | Hit rate | {hit} |
 | Mean return (graded) | {mean} |
 | Newest entry | {card['newest_entry'] or '—'} |

@@ -78,8 +78,10 @@ jobs:
         if: github.event_name == 'schedule'
         run: |
           if python -c "import sys; from trader_core.execution.risk import session_running; sys.exit(not session_running())"; then
-            echo "::notice title=daily-run::Started too late: the next session is running. Its own run comes after the close."
             echo "TOO_LATE=1" >> "$GITHUB_ENV"
+            echo "::notice title=daily-run::Started too late: the next session is running. Its own run comes after the close."
+            lost=$(python -c "from datetime import datetime, time; from trader_core.execution.risk import PT, market_day; print(market_day(datetime.combine(datetime.now(PT), time(0), PT)))")
+            grep -q "\"date\": \"$lost\"" data/chain_snapshots.jsonl || echo "::warning title=a day is lost::No run saved the calls and option prices of $lost in time, and they cannot be saved any more. The clock prevents this: docs/clock.md."
           fi
 
       - name: Grade matured predictions
@@ -121,7 +123,9 @@ jobs:
             done
           fi
 
+      # Not after a late start: its page for today would be empty, and hide that the day is missing.
       - name: Mirror into the vault (obi-secondbrain)
+        if: env.TOO_LATE != '1'
         env:
           VAULT_DEPLOY_KEY: ${{ secrets.VAULT_DEPLOY_KEY }}
         run: |
@@ -156,7 +160,7 @@ jobs:
       # instead of exiting 0 with a silently stale feed, which is exactly how
       # this went unnoticed before 2026-08-13. !cancelled(): a failed vault push must not cost the report.
       - name: Report to ceos-enterprise dashboard
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && env.TOO_LATE != '1' }}
         run: python scripts/report.py
 
       # Three runs in December 2026 began hours before the market opened and saved no prices. Nothing said so.

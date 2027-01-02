@@ -5,11 +5,12 @@ import os
 import re
 import subprocess
 import sys
+from datetime import datetime, time
 from pathlib import Path
 
 import pytest
 
-from trader_core.execution.risk import market_day, session_running
+from trader_core.execution.risk import PT, market_day, session_running
 
 yaml = pytest.importorskip("yaml")
 ROOT = Path(__file__).resolve().parent.parent
@@ -68,7 +69,7 @@ def test_a_failed_grading_does_not_cost_us_the_days_prices():
     assert step("daily-run.yml", "Run the brain")["if"] == "${{ !cancelled() && env.TOO_LATE != '1' }}"
     assert step("daily-run.yml", "Commit prediction log")["if"] == "always()"
     assert step("daily-run.yml", "Scan")["timeout-minutes"] <= 10                # a scan that hangs must leave time for the brain
-    assert step("daily-run.yml", "Report to ceos")["if"] == "${{ !cancelled() }}"     # nor a failed vault push the report
+    assert step("daily-run.yml", "Report to ceos")["if"] == "${{ !cancelled() && env.TOO_LATE != '1' }}"     # nor a failed vault push the report
 
 
 @needs_bash
@@ -84,16 +85,21 @@ def test_a_session_without_option_prices_turns_the_run_red(tmp_path, day, code):
 
 
 @needs_bash
-@pytest.mark.parametrize("running", [True, False])
-def test_a_start_that_fell_into_the_next_session_saves_nothing(tmp_path, running):
+@pytest.mark.parametrize("running,saved", [(True, True), (True, False), (False, False)])
+def test_a_start_that_fell_into_the_next_session_saves_nothing(tmp_path, running, saved):
     """What a day's first run saves is final, so a run at noon would freeze a half day."""
     guard, names = step("daily-run.yml", "Stop here"), [s.get("name", "") for s in steps("daily-run.yml")]
     assert guard["if"] == "github.event_name == 'schedule'"                                # a start by hand, or by the clock, is meant
-    (tmp_path / "fake.py").write_text(f"import sys\nsys.exit({int(not running)})\n")
-    code, _ = run('python() { "$PY" fake.py; }\n' + guard["run"], tmp_path, PY=sys.executable, GITHUB_ENV=str(tmp_path / "env"))
-    assert code == 0 and (tmp_path / "env").exists() == running
+    before = market_day(datetime.combine(datetime.now(PT), time(0), PT))                   # the session before today's
+    (tmp_path / "fake.py").write_text(f"import sys\nif 'session_running' in sys.argv[2]: sys.exit({int(not running)})\nexec(sys.argv[2])\n")
+    (tmp_path / "data").mkdir()
+    (tmp_path / "data/chain_snapshots.jsonl").write_text(f'{{"date": "{before if saved else "2026-12-01"}", "symbol": "AAPL"}}\n')
+    code, out = run('python() { "$PY" fake.py "$@"; }\n' + guard["run"], tmp_path, PY=sys.executable, PYTHONPATH=str(ROOT), GITHUB_ENV=str(tmp_path / "env"))
+    env = tmp_path / "env"
+    assert code == 0 and (env.read_text() if env.exists() else "") == ("TOO_LATE=1\n" if running else "")
+    assert ("a day is lost" in out and str(before) in out) == (running and not saved)
     assert "sys.exit(not session_running())" in guard["run"] and session_running() in (True, False)
-    for title in ("Grade", "Scan", "Run the brain", "Fail if no option prices"):
+    for title in ("Grade", "Scan", "Run the brain", "Mirror into the vault", "Report to ceos", "Fail if no option prices"):
         assert "env.TOO_LATE != '1'" in step("daily-run.yml", title)["if"]
         assert names.index(guard["name"]) < next(i for i, n in enumerate(names) if n.startswith(title))
 
@@ -110,4 +116,4 @@ def test_a_vault_copy_that_never_arrives_turns_the_run_red(tmp_path, name, push,
 
 
 def test_a_vault_that_refuses_our_copy_does_not_cost_us_the_dashboard():
-    assert step("daily-run.yml", "Report to ceos-enterprise")["if"] == "${{ !cancelled() }}"
+    assert step("daily-run.yml", "Report to ceos-enterprise")["if"].startswith("${{ !cancelled()")

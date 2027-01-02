@@ -199,3 +199,9 @@ def test_the_report_needs_no_installed_packages():
     # The weekly job installs only "anthropic". -S hides everything that pip installed.
     code = f"import sys; sys.path.insert(0, {str(we.REPO / 'scripts')!r}); import weekly_eval as w; w.scorecard(w.load_predictions())"
     subprocess.run([sys.executable, "-S", "-c", code], check=True)
+
+
+def test_calls_that_never_get_graded_are_named_in_the_report():
+    rows = [{**_row(n), "status": "open"} for n in (3, 9, 10, 60)]
+    assert "| Open | 4 (2 overdue: no closing price at Yahoo, or a stock split) |" in we.render(we.scorecard(rows), "ok")
+    assert "| Open | 2 |" in we.render(we.scorecard(rows[:2]), "ok")
