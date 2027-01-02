@@ -10,6 +10,7 @@ A bot that trades options on paper, by itself, and a serious attempt to find out
 |---|---|---|
 | every trading day | [`daily-run`](.github/workflows/daily-run.yml) | grades old predictions, finds companies that just reported earnings, predicts the next five sessions for each, and saves that day's option prices |
 | every hour, while the market is open | [`paper-trade`](.github/workflows/paper-trade.yml) | books what was filled, sells what is due, buys one option for each strong new call |
+| all the time, once set up | [`clock`](.github/workflows/clock.yml) | starts the other jobs on time, because GitHub's own schedule runs hours late ([how](docs/clock.md)) |
 | every week | [`weekly-eval`](.github/workflows/weekly-eval.yml) | writes a [report](evals/latest.md): every result next to the same bet on SPY |
 
 The idea it trades is an old one: after an earnings surprise, a stock is said to keep drifting the same way for a while. A small model (logistic regression on five numbers) turns that into a probability. At 55% or more the bot buys one at-the-money monthly call or put. It sells at +50%, at -30%, after 25 days, or five days before the option expires.
@@ -27,7 +28,8 @@ Every claim was tested with rules written down before the results. Details and n
 | Is there drift after earnings? | Not that we could find in large companies. A hint in smaller ones, too small to pay for trading |
 | Would another exit rule help? | No, neither on modelled prices nor on real ones |
 | What does a trade earn on real option prices since 2024? | About nothing: +0.7% of the money paid, give or take 6% |
-| Did any other signal pass? | About 100 tests, and two are worth following on paper: share buybacks, and buying SPY after a short dip |
+| Should it pick the cheaper options? | No answer yet: too few of these options trade often enough. Nothing so far hints at a gain |
+| Did any other signal pass? | About 100 tests, and three are worth following on paper: share buybacks, buying SPY after a short dip, and long Treasury bonds at month end. All three are small |
 
 **The gate.** Real money needs a clear edge over SPY after costs, on paper, on new data. The default answer is "do not fund". A well-tested "no" that saves money is a good result for this project.
 
@@ -36,7 +38,8 @@ Every claim was tested with rules written down before the results. Details and n
 - **A trading job on machines that forget everything.** Every run starts on a fresh computer, can start hours late, and can die half way. Orders carry ids made from the trade itself, so a lost reply or a lost file never buys twice: [`atb/paper.py`](atb/paper.py).
 - **Testing it by playing seasons.** [`tests/season_sim.py`](tests/season_sim.py) plays random earnings seasons with outages, lost replies and stock splits against a fake broker, and compares the bot's books with the truth.
 - **Grading without fooling yourself.** One count per earnings report, always next to SPY, and a red run when something silently stops: [`scripts/weekly_eval.py`](scripts/weekly_eval.py).
-- **A test on real option prices that can only read:** [`research/real_options.py`](research/real_options.py).
+- **Two tests on real option prices that can only read:** [`research/real_options.py`](research/real_options.py) and [`research/cheap_options.py`](research/cheap_options.py).
+- **A clock on a platform without one.** A job that waits for free and then starts itself again: [`scripts/clock.py`](scripts/clock.py).
 
 ## Where things are
 
