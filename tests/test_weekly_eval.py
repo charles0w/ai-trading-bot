@@ -15,7 +15,7 @@ import weekly_eval as we  # noqa: E402
 @pytest.fixture(autouse=True)
 def not_the_real_data(monkeypatch, tmp_path):
     """The bot saves new rows every day. What it saved must not decide whether a test passes."""
-    for name in ("PRED", "SNAPS", "TRADES", "DIPS"):
+    for name in ("PRED", "SNAPS", "TRADES", "DIPS", "BONDS"):
         monkeypatch.setattr(we, name, tmp_path / f"no_{name}.jsonl")
 
 

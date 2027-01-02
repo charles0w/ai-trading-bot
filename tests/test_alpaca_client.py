@@ -157,7 +157,7 @@ def test_a_server_that_never_answers_is_given_up_on(monkeypatch):
             b.daily_bars("SPY", datetime(2026, 1, 1, tzinfo=timezone.utc))
 
 
-# ---- shares, for the SPY dip test ----
+# ---- shares, for the two tests on funds ----
 
 def test_share_orders_are_plain_day_market_orders(broker):
     """position_intent is for options. On shares it must be left out."""
@@ -169,6 +169,13 @@ def test_share_orders_are_plain_day_market_orders(broker):
     for r in broker.sent:
         assert (r.type.value, r.time_in_force.value) == ("market", "day") and "position_intent" not in r.to_request_fields()
     assert o.status == "filled" and o.filled_at is None
+
+
+def test_an_order_for_the_closing_auction(broker):
+    broker.place_share_order("TLT", "sell", 113, "c", at_close=True)
+    asked = broker.sent[0].to_request_fields()
+    assert {k: getattr(v, "value", v) for k, v in asked.items()} == {
+        "symbol": "TLT", "qty": 113, "side": "sell", "type": "market", "time_in_force": "cls", "client_order_id": "c"}
 
 
 def test_the_side_and_the_times_of_an_order_are_kept(broker):

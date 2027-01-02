@@ -525,7 +525,8 @@ def script(monkeypatch, tmp_path):
     today = date.today().isoformat()
     (tmp_path / "data/predictions.jsonl").write_text(json.dumps({**call(day=today).__dict__}) + "\n")
     monkeypatch.delenv("ATB_ANALYST", raising=False)
-    monkeypatch.setenv("ATB_DIP", "off")                                        # the SPY dip test has its own tests: test_dip.py
+    for k in ("ATB_DIP", "ATB_BONDS"):
+        monkeypatch.setenv(k, "off")                                            # they have their own tests: test_dip.py, test_bonds.py
     for k in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
         monkeypatch.setenv(k, "x")
     seen = {}

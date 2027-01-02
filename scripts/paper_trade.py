@@ -5,7 +5,8 @@
     python scripts/paper_trade.py --check    # read-only: test every call a trade depends on
 
 Trades the ML signal alone while ATB_ANALYST=off, and only ML+AI agreement when it is on.
-When that is done and saved, the SPY dip test (atb/dip.py) has its turn, if ATB_DIP is empty or "on".
+When that is done and saved, the two tests on funds have their turn: SPY dips (atb/dip.py), if ATB_DIP is empty
+or "on", then bonds at month end (atb/bonds.py), if ATB_BONDS is.
 The broker is hard-wired to Alpaca's paper account. There is no live mode here.
 """
 
@@ -26,12 +27,15 @@ except Exception:
     pass
 
 from atb import dip
+from atb.bonds import BondTrader
 from atb.chain_snapshots import DEFAULT_PATH as SNAPSHOTS, ChainSnapshots
 from atb.eval.predictions import PredictionLog
 from atb.paper import LEDGER, LIVE, PaperTrader, TradeLog, WouldTrade, sessions_since, summarize
 from trader_core.broker.alpaca_client import AlpacaBroker
 from trader_core.execution.intent import LONG_CALL, TradeIntent
 from trader_core.execution.resolver import resolve_contract
+
+FUND_TESTS = (dip.DipTrader, BondTrader)
 
 
 class DryBroker:
@@ -46,8 +50,8 @@ class DryBroker:
     def place_order(self, **k):
         raise WouldTrade(f"dry run: would {k['side']} {k['quantity']} x {k['contract'].occ_symbol}")
 
-    def place_share_order(self, symbol, side, quantity, client_order_id):
-        raise WouldTrade(f"dry run: would {side} {quantity} x {symbol}")
+    def place_share_order(self, symbol, side, quantity, client_order_id, at_close=False):
+        raise WouldTrade(f"dry run: would {side} {quantity} x {symbol}{' at the close' * at_close}")
 
 
 class DryLog(TradeLog):
@@ -55,43 +59,44 @@ class DryLog(TradeLog):
         pass
 
 
-def holdings(broker, trades: list[dict], dips=()) -> str:
+def holdings(broker, trades: list[dict], fund_trades=()) -> str:
     """Everything in the account, shares too. The bot never sells what is not in its records, so say which."""
     ours = {t["occ_symbol"] for t in trades if t["status"] in LIVE}
-    shares = sum(t.get("qty") or 0 for t in dips if t["status"] in LIVE)
 
     def whose(p) -> str:
         if p.occ_symbol in ours:
             return ""
-        if p.occ_symbol == dip.SYMBOL and shares and p.quantity > 0:
-            extra = p.quantity - shares
-            return " (dip test)" if extra <= 0 else f" (dip test {shares}, not managed by the bot {extra})"
+        for test in FUND_TESTS:
+            shares = sum(t.get("qty") or 0 for t in fund_trades if t["status"] in LIVE and t["id"].startswith(test.buy_id))
+            if p.occ_symbol == test.symbol and shares and p.quantity > 0:
+                extra = p.quantity - shares
+                return f" ({test.name})" if extra <= 0 else f" ({test.name} {shares}, not managed by the bot {extra})"
         return " (not managed by the bot)"
     return ", ".join(f"{p.quantity} x {p.occ_symbol}{whose(p)}" for p in broker.list_positions()) or "none"
 
 
-def dip_is_on() -> bool:
+def is_on(test) -> bool:
     """Only "on" means on. Somebody who types 0 or "stop" wants it to stop."""
-    return (os.environ.get("ATB_DIP") or "on").strip().lower() in ("on", "1")
+    return (os.environ.get(test.switch) or "on").strip().lower() in ("on", "1")
 
 
-def dip_pass(broker, log: TradeLog) -> tuple[list[dict], list[str]]:
-    """The SPY dip test. The option trades are done and saved by now, and whatever goes wrong here only
-    comes back as text. Returns (its trades, its errors)."""
-    on, word = dip_is_on(), os.environ.get("ATB_DIP")
+def fund_pass(test, broker, log: TradeLog) -> tuple[list[dict], list[str]]:
+    """One of the two tests on funds. The option trades are done and saved by now, and whatever goes wrong
+    here only comes back as text. Returns (its trades, its errors)."""
+    on, word, name = is_on(test), os.environ.get(test.switch), f"{test.symbol} {test.name}"
     if not on and word.strip().lower() != "off":
-        print(f"::warning title=paper trade::ATB_DIP is {word!r}. Only 'on' runs the SPY dip test, so it is off.")
+        print(f"::warning title=paper trade::{test.switch} is {word!r}. Only 'on' runs the {name}, so it is off.")
     try:
-        trader = dip.DipTrader(broker, log)
+        trader = test(broker, log)
         if on:
             trader.run(wait=lambda: time.sleep(3))
             return trader.rows, trader.errors
         if any(t["status"] in LIVE for t in trader.rows):
-            print("::warning title=paper trade::The SPY dip test has an open trade but ATB_DIP is off, so nothing will sell it. "
-                  f"If you sold it by hand, set its status to \"closed\" in {dip.LEDGER}")
+            print(f"::warning title=paper trade::The {name} has an open trade but {test.switch} is off, so nothing will sell it. "
+                  f"If you sold it by hand, set its status to \"closed\" in {test.ledger}")
         return trader.rows, []
     except Exception as e:                      # off must be quiet, even with a damaged history
-        return [], [f"SPY dip test: {type(e).__name__}: {str(e)[:160]}"] if on else []
+        return [], [f"{name}: {type(e).__name__}: {str(e)[:160]}"] if on else []
 
 
 def daily_run_is_missing(today: date, calls: list) -> str | None:
@@ -126,18 +131,21 @@ def check(broker) -> None:
 
     probe("options level is 2 or higher", broker.options_level, lambda v: v >= 2)
     probe("has buying power", lambda: broker.buying_power_usd() > 0, bool)
-    probe("positions in the account", lambda: holdings(broker, TradeLog(LEDGER).load(), dip.load(TradeLog(dip.LEDGER))), lambda v: True)
+    probe("positions in the account", lambda: holdings(broker, TradeLog(LEDGER).load(), [
+        t for test in FUND_TESTS for t in dip.load(TradeLog(test.ledger))]), lambda v: True)
     probe("market clock", broker.market_is_open, lambda v: v in (True, False))
     probe("an unknown order reads as never sent", lambda: broker.find_order_by_client_id("atb-check-none"), lambda v: v is None)
     probe("our orders in the last week", lambda: len(broker.recent_orders("atb-", datetime.now(timezone.utc) - timedelta(days=7))), lambda v: True)
     spot = probe("SPY price", lambda: broker.underlying_price("SPY"), bool)
     if spot:
         probe("SPY option with price and open interest", lambda: atm_call(spot), lambda c: c and c.ask and c.open_interest is not None)
-    options_work = not bad
-    if dip_is_on():
-        probe("SPY daily closes for the dip test", lambda: dip.describe(dip.finished_bars(broker, datetime.now(timezone.utc))), bool)
+    options_work, broken = not bad, []
+    for test in filter(is_on, FUND_TESTS):
+        if not probe(f"{test.symbol} daily closes for the {test.name}",
+                     lambda test=test: dip.describe(*test.read(broker, datetime.now(timezone.utc))), bool):
+            broken.append(f"{test.symbol} {test.name}")
     if bad and options_work:
-        sys.exit(f"::error::The SPY dip test would not work yet: {bad[0]}. The option trades are not affected.")
+        sys.exit(f"::error::The {' and the '.join(broken)} would not work yet: {', '.join(bad)}. The option trades are not affected.")
     if bad:
         sys.exit(f"::error::Paper trading would not work yet: {', '.join(bad)}")
 
@@ -180,16 +188,19 @@ def main() -> None:
     try:                                # after the orders, whatever happened to them
         trader.note_prices()
         trader.errors += filter(None, [daily_run_is_missing(trader.today, calls)])
-    except Exception as e:              # only information: it must not cost the dip test its turn
+    except Exception as e:              # only information: it must not cost the other tests their turn
         trader.errors.append(f"{type(e).__name__} after the option trades: {str(e)[:160]}")
-    dips, problems = dip_pass(trader.broker, Log(dip.LEDGER))                   # the option trades are saved by now
-    trader.errors += problems
+    fund_trades = []
+    for test in FUND_TESTS:             # the option trades are saved by now
+        rows, problems = fund_pass(test, trader.broker, Log(test.ledger))
+        fund_trades += rows
+        trader.errors += problems
     try:
-        print("positions in the account:", holdings(broker, trader.trades, dips))
+        print("positions in the account:", holdings(broker, trader.trades, fund_trades))
     except Exception as e:              # only information: it must not turn a good pass red
         print(f"positions in the account: could not read them: {type(e).__name__}: {str(e)[:120]}")
     print("SUMMARY", summarize(trader.trades))
-    if not args.execute and any(t["status"] in LIVE for t in trader.trades + dips):
+    if not args.execute and any(t["status"] in LIVE for t in trader.trades + fund_trades):
         print("::warning title=paper trade::Trades are open but ATB_EXECUTE is off, so nothing will sell them.")
     for e in trader.errors:
         print(f"::{'error' if args.execute else 'notice'} title=paper trade::{e}")

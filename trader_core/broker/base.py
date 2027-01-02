@@ -128,10 +128,10 @@ class Broker(ABC):
     def recent_orders(self, prefix: str, since, symbol: str | None = None) -> list[OrderResult]:
         raise NotImplementedError
 
-    # --- used by atb/dip.py: shares, not options ---------------------------
+    # --- used by atb/dip.py and atb/bonds.py: shares, not options ----------
 
     def daily_bars(self, symbol: str, start: datetime) -> list[DailyBar]:
         raise NotImplementedError
 
-    def place_share_order(self, symbol: str, side: str, quantity: int, client_order_id: str) -> OrderResult:
+    def place_share_order(self, symbol: str, side: str, quantity: int, client_order_id: str, at_close: bool = False) -> OrderResult:
         raise NotImplementedError

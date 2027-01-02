@@ -261,14 +261,14 @@ class AlpacaBroker(Broker):
 
         return self._order_result(self._trading.submit_order(req))
 
-    def place_share_order(self, symbol: str, side: str, quantity: int, client_order_id: str) -> OrderResult:
-        """A market order for whole shares, good for today. Nothing here stops a sale of more than we hold:
-        position_intent is for options only, so the caller has to check."""
+    def place_share_order(self, symbol: str, side: str, quantity: int, client_order_id: str, at_close: bool = False) -> OrderResult:
+        """A market order for whole shares, good for today. at_close: it waits for the closing auction. Nothing
+        here stops a sale of more than we hold: position_intent is for options only, so the caller has to check."""
         from alpaca.trading.enums import OrderSide, TimeInForce
         from alpaca.trading.requests import MarketOrderRequest
         return self._order_result(self._trading.submit_order(MarketOrderRequest(
             symbol=symbol, qty=quantity, side=OrderSide.BUY if side == "buy" else OrderSide.SELL,
-            time_in_force=TimeInForce.DAY, client_order_id=client_order_id)))
+            time_in_force=TimeInForce.CLS if at_close else TimeInForce.DAY, client_order_id=client_order_id)))
 
     @staticmethod
     def _order_result(order) -> OrderResult:

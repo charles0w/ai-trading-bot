@@ -19,6 +19,7 @@ env/
 # commit, never an implicit per-machine divergence.
 /data/*
 !/data/model.json
+!/data/bond_trades.jsonl
 !/data/dip_trades.jsonl
 !/data/predictions.jsonl
 !/data/chain_snapshots.jsonl

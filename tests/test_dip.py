@@ -36,6 +36,7 @@ MON, TUE, WED, THU, FRI = (datetime(2027, 1, d, 16, tzinfo=timezone.utc) for d i
 class Market(Exchange):
     """SPY rises 50 cents a day. `moves` adds a fall or a jump to single days. The last bar is today's, unfinished."""
     now, moves, price, partial, fate = MON, {date(2027, 1, 22): -10, date(2027, 1, 27): 20}, 700.0, 1.0, "filled"
+    fate_at_close = "accepted"                          # an order for the closing auction waits for it (see test_bonds.py)
 
     def daily_bars(self, symbol, start):
         today, level, bars = self.now.astimezone(NEW_YORK).date(), 600.0, []
@@ -55,14 +56,17 @@ class Market(Exchange):
         self.place_share_order("SPY", side, quantity, f"hand-{now}")
         self.sent.pop()
 
-    def place_share_order(self, symbol, side, quantity, client_order_id):
+    def place_share_order(self, symbol, side, quantity, client_order_id, at_close=False):
         assert client_order_id not in self.orders, "broker rejects a repeated client id"
-        self.sent.append((side, symbol, quantity, client_order_id))
-        got = {"filled": quantity, "partial": 4}.get(self.fate, 0)
+        fate = self.fate_at_close if at_close else self.fate
+        self.sent.append((side, symbol, quantity, client_order_id, "at the close")[:4 + at_close])
+        if fate == "refused":
+            raise ValueError("refused, and nothing is kept of it")
+        got = {"filled": quantity, "partial": 4}.get(fate, 0)
         self.orders[client_order_id] = o = OrderResult(
-            f"o{len(self.sent)}", "canceled" if self.fate == "partial" else self.fate, got, self.price if got else None,
+            f"o{len(self.sent)}", "canceled" if fate == "partial" else fate, got, self.price if got else None,
             symbol=symbol, side=side, client_order_id=client_order_id, submitted_at=self.now,
-            filled_at=self.now if self.fate == "filled" else None)
+            filled_at=self.now if fate == "filled" else None)
         left = (self.held[symbol].quantity if symbol in self.held else 0) + (got if side == "buy" else -got)
         assert left >= 0, "that would be a short position"
         self.held[symbol] = PositionSnapshot(symbol, left, 1.0, 1.0)
@@ -484,7 +488,7 @@ def test_sells_no_more_than_the_account_holds(world):
 
 
 def test_after_ours_were_sold_by_hand_somebody_elses_are_left_alone(world):
-    """Switched off, sold by hand as the README allows, and weeks later switched on again."""
+    """Switched off, sold by hand as docs/fund-rules.md allows, and weeks later switched on again."""
     qty = world.go(MON)["qty"]
     world.ex.by_hand(TUE, "sell", qty)
     world.ex.by_hand(WED, "buy", 30)
@@ -582,6 +586,7 @@ def script(monkeypatch, tmp_path):
     (tmp_path / "data/predictions.jsonl").write_text(json.dumps(call(day=date.today().isoformat()).__dict__) + "\n")
     for k in ("ATB_ANALYST", "ATB_DIP"):
         monkeypatch.delenv(k, raising=False)
+    monkeypatch.setenv("ATB_BONDS", "off")                                          # the bond test has its own tests: test_bonds.py
     for k in ("ALPACA_API_KEY", "ALPACA_SECRET_KEY"):
         monkeypatch.setenv(k, "x")
     monkeypatch.setattr(mod, "AlpacaBroker", lambda *a, **k: seen.update(k) or ex)
@@ -726,8 +731,8 @@ def test_the_check_reads_the_prices_and_says_in_or_out(script, capsys):
 # ---- saving and reporting ----
 
 @pytest.mark.skipif(os.name == "nt", reason="needs bash")
-@pytest.mark.parametrize("files", [[], ["paper"], ["dip"], ["paper", "dip"]])
-def test_the_workflow_saves_both_histories(tmp_path, files):
+@pytest.mark.parametrize("files", [[], ["paper"], ["dip"], ["paper", "dip"], ["bond"], ["paper", "dip", "bond"]])
+def test_the_workflow_saves_every_history(tmp_path, files):
     pytest.importorskip("yaml")
     from test_workflows import run, step
     (tmp_path / "data").mkdir()
@@ -739,9 +744,10 @@ def test_the_workflow_saves_both_histories(tmp_path, files):
 
 
 @pytest.mark.skipif(os.name == "nt", reason="needs bash")
-@pytest.mark.parametrize("by_hand", [None, "predictions", "dip_trades", "paper_trades"])
+@pytest.mark.parametrize("by_hand", [None, "predictions", "bond_trades", "dip_trades", "paper_trades"])
 def test_a_history_edited_by_hand_during_a_pass_does_not_cost_the_other_one(tmp_path, by_hand):
     """With real git. Two changes to one line cannot be merged. The option trades must still be saved."""
+    names = ("paper_trades", "dip_trades", "bond_trades")
     pytest.importorskip("yaml")
     from test_workflows import run, step
 
@@ -754,7 +760,7 @@ def test_a_history_edited_by_hand_during_a_pass_does_not_cost_the_other_one(tmp_
     git(".", "init", "-q", "--bare", "-b", "main", "origin")
     git(".", "clone", "-q", "origin", "owner")
     git("owner", "checkout", "-q", "-B", "main")
-    for name in ("paper_trades", "dip_trades"):
+    for name in names:
         write("owner", name, "old\n")
     git("owner", "add", "-f", "data")
     git("owner", "commit", "-qm", "before")
@@ -765,19 +771,21 @@ def test_a_history_edited_by_hand_during_a_pass_does_not_cost_the_other_one(tmp_
         git("owner", "add", "-f", "data")
         git("owner", "commit", "-qm", "by hand")
         git("owner", "push", "-q", "origin", "main")
-    for name in ("paper_trades", "dip_trades"):
+    for name in names:
         write("job", name, "new\n")
     code, out = run("sleep() { :; }\n" + step("paper-trade.yml", "Commit")["run"], tmp_path / "job")
-    lost = by_hand if by_hand in ("dip_trades", "paper_trades") else None
+    lost = by_hand if by_hand in names else None
     assert code == bool(lost) and ("::error::Could not save" in out) == bool(lost)
-    saved = {name: git("origin", "show", f"main:data/{name}.jsonl") for name in ("paper_trades", "dip_trades")}
+    saved = {name: git("origin", "show", f"main:data/{name}.jsonl") for name in names}
     assert saved["paper_trades"] == ("by hand\n" if lost == "paper_trades" else "new\n")
     assert saved["dip_trades"] == {"dip_trades": "by hand\n", "paper_trades": "old\n"}.get(lost, "new\n")
+    assert saved["bond_trades"] == {None: "new\n", "bond_trades": "by hand\n"}.get(lost, "old\n")        # asked from the broker again
 
 
 def test_the_workflow_passes_the_switch_on():
-    assert "ATB_DIP: ${{ vars.ATB_DIP || 'on' }}" in (ROOT / ".github/workflows/paper-trade.yml").read_text()
-    assert "!/data/dip_trades.jsonl" in (ROOT / ".gitignore").read_text().splitlines()
+    for name, file in (("ATB_DIP", "dip_trades"), ("ATB_BONDS", "bond_trades")):
+        assert f"{name}: ${{{{ vars.{name} || 'on' }}}}" in (ROOT / ".github/workflows/paper-trade.yml").read_text()
+        assert f"!/data/{file}.jsonl" in (ROOT / ".gitignore").read_text().splitlines()
 
 
 def test_the_weekly_report_compares_us_with_the_rule_and_with_ordinary_days(monkeypatch, tmp_path):
@@ -811,15 +819,16 @@ class Killed(BaseException): """Not an Exception, so the bot cannot catch it: th
 
 
 class Season:
-    """SPY, the broker and the account. What is stored here is the truth. What the bot is told may not be."""
+    """The fund, the broker and the account. What is stored here is the truth. What the bot is told may not be."""
+    Trader, rule = DipTrader, staticmethod(rule)
 
     def __init__(self, seed: int):
         self.rng = r = random.Random(seed)
         self.rough, self.problems, self.count = r.choice([0, 1, 1, 2, 4]), [], Counter()
         self.bars = [b._replace(day=d) for b, d in zip(prices(seed, len(SESSIONS)), SESSIONS)]
-        last = SESSIONS.index(START) + PLAYED - 20                              # from here it only rises, so every trade comes to its end
+        last = SESSIONS.index(self.Trader.start) + PLAYED - 20                  # from here it only rises, so every trade comes to its end
         self.bars[last:] = [DailyBar(d, 1000.0 + i, 1000.5 + i) for i, d in enumerate(SESSIONS[last:])]
-        self.signals, self.bounces = rule(self.bars)
+        self.signals, self.outs = self.rule(self.bars)
         self.orders, self.pending, self.saved, self.sent = {}, [], [], []
         self.calm = not self.rough
         self.ours, self.theirs = Counter(), r.choice([0, 0, 7, 40])             # shares we hold per signal; somebody else's
@@ -861,8 +870,8 @@ class Season:
         lie = (self.now.date() - self.lied_on).days not in range(1, 31) and self.chance("empty account")
         if lie:
             self.lied_on = self.now.date()
-        spy = 0 if lie else sum(self.ours.values()) + self.theirs
-        return [PositionSnapshot("COP", 100, 125.0, 126.0)] + [PositionSnapshot("SPY", spy, 1.0, 1.0)] * (spy != 0)
+        held = 0 if lie else sum(self.ours.values()) + self.theirs
+        return [PositionSnapshot("COP", 100, 125.0, 126.0)] + [PositionSnapshot(self.Trader.symbol, held, 1.0, 1.0)] * (held != 0)
 
     def answer(self, o):
         return replace(o, avg_fill_price=None) if o.raw["price_known"] and self.now < o.raw["price_known"] else replace(o)
@@ -877,11 +886,11 @@ class Season:
         return [self.answer(o) for c, o in self.orders.items() if c.startswith(prefix) and o.raw["at"] > since and o.symbol == symbol]
 
     def owner_trades(self):
-        """Somebody else buys SPY, or sells his own. He sells none while we hold some: then nobody could say whose they were."""
+        """Somebody else buys the fund, or sells his own. He sells none while we hold some: then nobody could say whose they were."""
         want, cid = self.rng.choice([0, 7, 40]), f"owner-{len(self.orders)}"
         if want > self.theirs or want < self.theirs and not sum(self.ours.values()):
             side = "buy" if want > self.theirs else "sell"
-            self.orders[cid] = OrderResult(cid, "filled", abs(want - self.theirs), 1.0, symbol="SPY", client_order_id=cid, side=side, submitted_at=self.now,
+            self.orders[cid] = OrderResult(cid, "filled", abs(want - self.theirs), 1.0, symbol=self.Trader.symbol, client_order_id=cid, side=side, submitted_at=self.now,
                                            raw={"at": self.now, "side": side, "signal": None, "price_known": None, "hidden": False})
             self.theirs = want
 
@@ -889,16 +898,16 @@ class Season:
         self.request()
         return self.answer(next(o for o in self.orders.values() if o.broker_order_id == oid))
 
-    def place_share_order(self, symbol, side, quantity, cid):
+    def place_share_order(self, symbol, side, quantity, cid, at_close=False):
         self.request()
         if self.chance("request lost"):
             raise Down("the order never arrived")
         if cid in self.orders:
             raise ValueError("client_order_id must be unique")
-        signal, n = date.fromisoformat(cid.removeprefix(dip.BUY).removeprefix(dip.SELL)[:10]), len(self.orders)
-        self.check_order(symbol, side, quantity, signal)
+        signal, n = date.fromisoformat(cid.removeprefix(self.Trader.buy_id).removeprefix(self.Trader.sell_id)[:10]), len(self.orders)
+        self.check_order(symbol, side, quantity, signal, at_close)
         o = OrderResult(f"order-{n}", "accepted", symbol=symbol, client_order_id=cid, raw={
-            "at": self.now, "side": side, "signal": signal, "left": quantity, "price_known": None, "hidden": self.chance("slow to appear"),
+            "at": self.now, "side": side, "signal": signal, "at_close": at_close, "left": quantity, "price_known": None, "hidden": self.chance("slow to appear"),
             "fate": next((f for f in ("rejected", "canceled", "slow fill") if self.chance(f)), "")}, side=side, submitted_at=self.now)
         self.orders[cid] = working = o
         self.sent.append(o)
@@ -919,8 +928,15 @@ class Season:
             fate, some = o.raw["fate"], self.rng.randint(0, o.raw["left"] - 1)
             if fate in ("rejected", "canceled"):
                 self.finish(o, fate, some if fate == "canceled" else 0)
-            elif fate != "slow fill" or self.rng.random() < 0.3:
+            elif not o.raw["at_close"] and (fate != "slow fill" or self.rng.random() < 0.3):
                 self.finish(o, "filled", o.raw["left"])
+
+    def end_of_day(self):
+        """The closing auction. What is still left then expires."""
+        self.now = self.closes
+        for o in [o for o in self.pending if o.raw["at"] < self.closes]:
+            filled = o.raw["at_close"] and o.raw["fate"] != "slow fill"
+            self.finish(o, *(("filled", o.raw["left"]) if filled else ("expired", 0)))
 
     def finish(self, o, status, shares):
         self.pending.remove(o)
@@ -928,17 +944,19 @@ class Season:
         if shares:
             sign = 1 if o.raw["side"] == "buy" else -1
             o.avg_fill_price, o.filled_at = round(self.rng.uniform(400, 900), 2), self.now
+            if self.now == self.closes:
+                o.avg_fill_price = self.bars[SESSIONS.index(self.now.date())].close
             o.raw["price_known"] = self.now + timedelta(hours=self.rng.choice([1, 30])) if self.chance("price comes later") else None
             self.ours[o.raw["signal"]] += sign * shares
             self.cash[o.raw["signal"]] -= sign * shares * o.avg_fill_price
 
     # ---- what must never happen ----
 
-    def check_order(self, symbol, side, quantity, signal):
+    def check_order(self, symbol, side, quantity, signal, at_close):
         today = self.now.astimezone(NEW_YORK).date()
         before = SESSIONS[:SESSIONS.index(today)]
         waiting = [o for o in self.pending if o.raw["side"] == side]
-        if symbol != "SPY" or quantity < 1:
+        if symbol != self.Trader.symbol or quantity < 1:
             self.bad("wrong order", f"{side} {quantity} {symbol}")
         if self.old_prices:
             self.bad("traded on old prices")
@@ -957,7 +975,7 @@ class Season:
         else:
             if waiting or quantity > self.ours[signal]:
                 self.bad("sold shares that are not its own", f"{quantity} of {self.ours[signal]}, sent {today}")
-            if not any(signal < d < today for d in self.bounces):
+            if not any(signal < d < today for d in self.outs):
                 self.bad("sold too early", signal)
 
     def check_pass(self, bot, died):
@@ -969,17 +987,17 @@ class Season:
         today = self.now.astimezone(NEW_YORK).date()
         newest = SESSIONS[SESSIONS.index(today) - 1]
         for signal, shares in self.ours.items():
-            if shares and not self.pending and any(signal < d < today for d in self.bounces) and not any(
+            if shares and not self.pending and any(signal < d < today for d in self.outs) and not any(
                     o.raw["price_known"] and self.now < o.raw["price_known"] for o in self.orders.values()):
                 self.bad("should have sold", signal)
-        if newest in self.signals and newest >= START and not self.paused and not any(
+        if newest in self.signals and newest >= self.Trader.start and not self.paused and not any(
                 r["signal_date"] == str(newest) or r["status"] in LIVE for r in bot.rows) and self.now < self.closes:
             self.bad("should have bought", newest)
 
     def check_books(self):
         """At the end: every signal is in the ledger once, and every result equals the broker's cash."""
         rows = {date.fromisoformat(r["signal_date"]): r for r in self.saved}
-        if len(rows) != len(self.saved) or sorted(rows) != [d for d in self.signals if d >= START]:
+        if len(rows) != len(self.saved) or sorted(rows) != [d for d in self.signals if d >= self.Trader.start]:
             self.bad("the ledger does not hold every signal once", sorted(rows))
         for signal, r in rows.items():
             bought = [o for o in self.orders.values() if o.raw["signal"] == signal and o.raw["side"] == "buy" and o.filled_qty]
@@ -995,9 +1013,9 @@ class Season:
                 self.bad("no official opens", r)
 
 
-def play(seed: int) -> Season:
-    w = Season(seed)
-    r, off, first = w.rng, 0, SESSIONS.index(START)
+def play(seed: int, World=Season) -> Season:
+    w = World(seed)
+    r, off, first = w.rng, 0, SESSIONS.index(w.Trader.start)
     w.paused, w.now = False, datetime.now(timezone.utc)
 
     class Ledger(TradeLog):
@@ -1023,7 +1041,7 @@ def play(seed: int) -> Season:
                     break
                 w.sent, w.dead, w.old_prices, log, died = [], False, False, Ledger("unused"), False
                 log.rows = w.saved
-                bot = DipTrader(w, log, now=w.now, say=lambda s: None)
+                bot = w.Trader(w, log, now=w.now, say=lambda s: None)
                 try:
                     bot.run(wait=w.work)
                 except Killed:
@@ -1034,10 +1052,7 @@ def play(seed: int) -> Season:
                 w.check_pass(bot, died)
                 if not w.chance("history lost"):
                     w.saved = log.rows
-            w.now = w.closes
-            for o in list(w.pending):
-                if o.raw["at"] < w.closes:
-                    w.finish(o, "expired", 0)
+            w.end_of_day()
     w.check_books()
     return w
 
